@@ -20,7 +20,8 @@ gi.require_version('Adw', '1')
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk  # noqa: E402
 
 from . import VERSION  # noqa: E402
-from . import update as upd  # noqa: E402
+from . import i18n, update as upd  # noqa: E402
+from .i18n import _  # noqa: E402
 from .config import MODE_HARDWARE, MODE_SOFTWARE, Config, HardwareParams  # noqa: E402
 from .devices import TYPE_LABELS, Device  # noqa: E402
 from .effects import (EFFECTS, EFFECTS_BY_ID, EffectParams, render_spatial,  # noqa: E402
@@ -89,9 +90,9 @@ def color_row(title, value, cb) -> Adw.ActionRow:
 class SoftwareEffectEditor(Adw.PreferencesGroup):
     """Edits an EffectParams in place (LED Sync's own effects)."""
 
-    def __init__(self, params: EffectParams, engine: Engine, on_change, title='Effect',
+    def __init__(self, params: EffectParams, engine: Engine, on_change, title=None,
                  description=None):
-        super().__init__(title=title, description=description)
+        super().__init__(title=_('Effect') if title is None else title, description=description)
         self.p = params
         self.engine = engine
         self.on_change = on_change
@@ -100,14 +101,14 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
         frame.add_css_class('card')
         self.add(frame)
         ids = [e.id for e in EFFECTS]
-        self.effect_row = Adw.ComboRow(title='Effect',
-                                       model=Gtk.StringList.new([e.label for e in EFFECTS]))
+        self.effect_row = Adw.ComboRow(title=_('Effect'),
+                                       model=Gtk.StringList.new([_(e.label) for e in EFFECTS]))
         self.effect_row.set_selected(ids.index(params.effect) if params.effect in ids else 0)
         self.effect_row.connect('notify::selected', self._on_effect)
         self.add(self.effect_row)
 
         self.ncolors = Adw.SpinRow.new_with_range(2, MAX_COLORS, 1)
-        self.ncolors.set_title('Number of colors')
+        self.ncolors.set_title(_('Number of colors'))
         self.ncolors.set_value(max(2, min(MAX_COLORS, len(params.colors))))
         self.ncolors.connect('notify::value', lambda *_: self._on_colors())
         self.add(self.ncolors)
@@ -115,13 +116,13 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
         self.color_rows = []
         for i in range(MAX_COLORS):
             v = params.colors[i] if i < len(params.colors) else DEFAULT_COLORS[i]
-            row = color_row(f'Color {i + 1}', v, lambda _v: self._on_colors())
+            row = color_row(_('Color {n}').format(n=i + 1), v, lambda _v: self._on_colors())
             self.add(row)
             self.color_rows.append(row)
 
-        self.speed_row = scale_row('Speed', 1, 100, params.speed, self._set('speed'))
+        self.speed_row = scale_row(_('Speed'), 1, 100, params.speed, self._set('speed'))
         self.add(self.speed_row)
-        self.add(scale_row('Brightness', 0, 100, params.brightness, self._set('brightness')))
+        self.add(scale_row(_('Brightness'), 0, 100, params.brightness, self._set('brightness')))
         self._update_visibility()
 
     def _set(self, attr):
@@ -173,17 +174,17 @@ class HardwareEffectEditor(Adw.PreferencesGroup):
         ids = [e.id for e in self.effects]
         if params.effect not in ids:
             params.effect = dev.closest_hardware_effect('spectrum_cycle') or (ids[0] if ids else '')
-        self.effect_row = Adw.ComboRow(title='Built-in effect',
+        self.effect_row = Adw.ComboRow(title=_('Built-in effect'),
                                        model=Gtk.StringList.new([e.label for e in self.effects]))
         if params.effect in ids:
             self.effect_row.set_selected(ids.index(params.effect))
         self.effect_row.connect('notify::selected', self._on_effect)
         self.add(self.effect_row)
-        self.color = color_row('Color', params.color, self._set('color'))
+        self.color = color_row(_('Color'), params.color, self._set('color'))
         self.add(self.color)
-        self.speed = scale_row('Speed', 1, 100, params.speed, self._set('speed'))
+        self.speed = scale_row(_('Speed'), 1, 100, params.speed, self._set('speed'))
         self.add(self.speed)
-        self.bright = scale_row('Brightness', 0, 100, params.brightness, self._set('brightness'))
+        self.bright = scale_row(_('Brightness'), 0, 100, params.brightness, self._set('brightness'))
         self.add(self.bright)
         self._update_visibility()
 
@@ -215,32 +216,32 @@ class SyncPage(Adw.PreferencesPage):
         g = Adw.PreferencesGroup()
         self.add(g)
         self.sync_row = Adw.SwitchRow(
-            title='Sync', subtitle='Checked devices share one effect, with colors streamed directly. '
-                                   'When off, every device runs its own effect')
+            title=_('Sync'), subtitle=_('Checked devices share one effect, with colors streamed '
+                                        'directly. When off, every device runs its own effect'))
         self.sync_row.set_active(cfg.sync_enabled)
         self.sync_row.connect('notify::active', self._on_sync)
         g.add(self.sync_row)
 
-        self.add(SoftwareEffectEditor(cfg.sync, eng, win.save_later, title='Sync effect'))
+        self.add(SoftwareEffectEditor(cfg.sync, eng, win.save_later, title=_('Sync effect')))
 
         self.g_dev = Adw.PreferencesGroup(
-            title='Devices following Sync',
-            description="Unchecked devices run their own effect (set on the device's page)")
+            title=_('Devices following Sync'),
+            description=_("Unchecked devices run their own effect (set on the device's page)"))
         self.add(self.g_dev)
         self.dev_checks: dict[str, Gtk.CheckButton] = {}
         self._dev_rows = []
 
-        adv = Adw.PreferencesGroup(title='Advanced')
+        adv = Adw.PreferencesGroup(title=_('Advanced'))
         self.add(adv)
         fps = Adw.SpinRow.new_with_range(5, 60, 5)
-        fps.set_title('Frames per second')
-        fps.set_subtitle('Higher is smoother but sends more commands')
+        fps.set_title(_('Frames per second'))
+        fps.set_subtitle(_('Higher is smoother but sends more commands'))
         fps.set_value(cfg.fps)
         fps.connect('notify::value', self._on_fps)
         adv.add(fps)
         gpu = Adw.SpinRow.new_with_range(2, 30, 1)
-        gpu.set_title('Graphics card updates (fps)')
-        gpu.set_subtitle('Each update costs ~9 ms of CPU in the amdgpu driver. Lower = lighter')
+        gpu.set_title(_('Graphics card updates (fps)'))
+        gpu.set_subtitle(_('Each update costs ~9 ms of CPU in the amdgpu driver. Lower = lighter'))
         gpu.set_value(cfg.max_fps.get('gpu', 10))
         gpu.connect('notify::value', lambda r, _: eng.set_max_fps('gpu', int(r.get_value())))
         adv.add(gpu)
@@ -258,12 +259,12 @@ class SyncPage(Adw.PreferencesPage):
         eng = self.win.engine
         streamable = [d for d in eng.devices if d.streamable]
         if not streamable:
-            r = Adw.ActionRow(title='No devices yet', subtitle=eng.status)
+            r = Adw.ActionRow(title=_('No devices yet'), subtitle=eng.status)
             self.g_dev.add(r)
             self._dev_rows.append(r)
             return
         for d in streamable:
-            r = Adw.ActionRow(title=d.name, subtitle=TYPE_LABELS.get(d.kind, d.kind))
+            r = Adw.ActionRow(title=d.name, subtitle=_(TYPE_LABELS.get(d.kind, d.kind)))
             chk = Gtk.CheckButton(active=eng.follows_sync(d), valign=Gtk.Align.CENTER)
             chk.connect('toggled', lambda b, k=d.key: self.win.set_follow(k, b.get_active()))
             r.add_prefix(chk)
@@ -286,26 +287,26 @@ class DevicePage(Adw.PreferencesPage):
 
         head = Adw.PreferencesGroup(
             title=dev.name,
-            description=f'{TYPE_LABELS.get(dev.kind, dev.kind)} · {dev.led_count} LED · {dev.location}')
+            description=f'{_(TYPE_LABELS.get(dev.kind, dev.kind))} · {dev.led_count} LED · {dev.location}')
         self.add(head)
-        self.status_row = Adw.ActionRow(title='Running', subtitle='')
+        self.status_row = Adw.ActionRow(title=_('Running'), subtitle='')
         head.add(self.status_row)
         self.follow_row = None
 
         if dev.streamable:
-            self.follow_row = Adw.SwitchRow(title='Theo Sync')
+            self.follow_row = Adw.SwitchRow(title=_('Follow Sync'))
             self.follow_row.set_active(win.engine.follows_sync(dev))
             self.follow_row.connect('notify::active',
                                     lambda r, _: win.set_follow(dev.key, r.get_active()))
             head.add(self.follow_row)
 
             own = Adw.PreferencesGroup(
-                title='Own effect',
-                description="Used when this device isn't following Sync, or Sync is off")
+                title=_('Own effect'),
+                description=_("Used when this device isn't following Sync, or Sync is off"))
             self.add(own)
-            self.kind_row = Adw.ComboRow(title='Type', model=Gtk.StringList.new(
-                ['Built-in device effect (no CPU cost)',
-                 'Software effect (rendered by LED Sync)']))
+            self.kind_row = Adw.ComboRow(title=_('Type'), model=Gtk.StringList.new(
+                [_('Built-in device effect (no CPU cost)'),
+                 _('Software effect (rendered by LED Sync)')]))
             self.kind_row.set_selected(1 if s.mode == MODE_SOFTWARE else 0)
             self.kind_row.connect('notify::selected', self._on_kind)
             own.add(self.kind_row)
@@ -316,16 +317,16 @@ class DevicePage(Adw.PreferencesPage):
             self._update_kind()
         else:
             self.mimic_row = Adw.SwitchRow(
-                title='Mimic Sync',
-                subtitle='While Sync is on, switch to the built-in effect closest to the Sync effect. '
-                         'Matches type, color and speed, but not frame by frame')
+                title=_('Mimic Sync'),
+                subtitle=_('While Sync is on, switch to the built-in effect closest to the Sync '
+                           'effect. Matches type, color and speed, but not frame by frame'))
             self.mimic_row.set_active(s.mimic_sync)
             self.mimic_row.connect('notify::active', self._on_mimic)
             head.add(self.mimic_row)
             self.add(HardwareEffectEditor(
-                dev, s.hardware, win.save_later, title='Own effect',
-                description="This device can't take streamed colors. Every effect change is saved "
-                            'to its flash memory (written once you stop adjusting for 1 second)'))
+                dev, s.hardware, win.save_later, title=_('Own effect'),
+                description=_("This device can't take streamed colors. Every effect change is saved "
+                              'to its flash memory (written once you stop adjusting for 1 second)')))
 
     def _on_kind(self, row, _):
         self.win.cfg.device(self.dev.key).mode = MODE_SOFTWARE if row.get_selected() else MODE_HARDWARE
@@ -370,20 +371,25 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         content_tb = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        self.title = Adw.WindowTitle(title='Sync', subtitle=self.engine.status)
+        self.title = Adw.WindowTitle(title=_('Sync'), subtitle=self.engine.status)
         header.set_title_widget(self.title)
         restart = Gtk.Button(icon_name='view-refresh-symbolic',
-                             tooltip_text='Restart all effects from the beginning, together')
+                             tooltip_text=_('Restart all effects from the beginning, together'))
         restart.connect('clicked', lambda *_: self.engine.restart_phase())
         menu = Gio.Menu()
-        menu.append('Check for Updates…', 'app.check-updates')
-        menu.append('About LED Sync', 'app.about')
+        languages = Gio.Menu()
+        for code, name in i18n.LANGUAGES.items():
+            # Radio items: the stateful app.language action marks the current one.
+            languages.append(_(name) if code == 'auto' else name, f'app.language::{code}')
+        menu.append_submenu(_('Language'), languages)
+        menu.append(_('Check for Updates…'), 'app.check-updates')
+        menu.append(_('About LED Sync'), 'app.about')
         header.pack_end(Gtk.MenuButton(icon_name='open-menu-symbolic', menu_model=menu,
-                                       tooltip_text='Menu'))
+                                       tooltip_text=_('Menu')))
         header.pack_end(restart)
         content_tb.add_top_bar(header)
         content_tb.set_content(self.stack)
-        self.content = Adw.NavigationPage(title='Sync', child=content_tb)
+        self.content = Adw.NavigationPage(title=_('Sync'), child=content_tb)
 
         split = Adw.NavigationSplitView(sidebar=sidebar, content=self.content)
         split.set_min_sidebar_width(260)
@@ -422,8 +428,8 @@ class MainWindow(Adw.ApplicationWindow):
         for key in [k for k in self.pages if k != 'sync']:
             self.stack.remove(self.pages.pop(key))
         self.sync_page.rebuild()
-        self._add_side('sync', 'Sync', None)
-        groups = [('Devices', True), ('Built-in effects only', False)]
+        self._add_side('sync', _('Sync'), None)
+        groups = [(_('Devices'), True), (_('Built-in effects only'), False)]
         for section, streamable in groups:
             for d in self.engine.devices:
                 if d.streamable == streamable:
@@ -438,7 +444,7 @@ class MainWindow(Adw.ApplicationWindow):
         if row is None:
             return
         self.stack.set_visible_child_name(row.key)
-        title = 'Sync' if row.key == 'sync' else row.get_title()
+        title = _('Sync') if row.key == 'sync' else row.get_title()
         self.title.set_title(title)
         self.content.set_title(title)
 
@@ -448,7 +454,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.title.set_subtitle(eng.status)
         n = sum(1 for d in eng.devices if (p := eng.plans.get(d.key)) and p.kind == STREAM_SYNC)
         self.side_rows['sync'].set_subtitle(
-            f'On · {n} devices' if self.cfg.sync_enabled else 'Off')
+            _('On · {n} devices').format(n=n) if self.cfg.sync_enabled else _('Off'))
         for d in eng.devices:
             row = self.side_rows.get(d.key)
             if row:
@@ -496,6 +502,7 @@ class LedSyncApp(Adw.Application):
         super().__init__(application_id=APP_ID)
         self.start_hidden = hidden
         self.cfg = Config.load()
+        i18n.set_language(self.cfg.language)
         self.engine = Engine(self.cfg)
         self.window: MainWindow | None = None
         self.tray: TrayIcon | None = None
@@ -509,18 +516,23 @@ class LedSyncApp(Adw.Application):
         about = Gio.SimpleAction.new('about', None)
         about.connect('activate', self._on_about)
         self.add_action(about)
+        lang = Gio.SimpleAction.new_stateful('language', GLib.VariantType.new('s'),
+                                             GLib.Variant('s', self.cfg.language))
+        lang.connect('change-state', lambda a, v: self.set_language(v.get_string()))
+        self.add_action(lang)
         self.update_action = Gio.SimpleAction.new('check-updates', None)
         self.update_action.connect('activate', self._on_check_updates)
         self.add_action(self.update_action)
         self.engine.listeners.append(lambda: GLib.idle_add(self._devices_changed))
         self.engine.start()
         self.tray = TrayIcon(APP_ID, 'LED Sync', 'preferences-color-symbolic', self.show_window, [
-            ('Open LED Sync', self.show_window),
-            (lambda: 'Turn Sync off' if self.cfg.sync_enabled else 'Turn Sync on', self.toggle_sync),
-            ('Restart effects', self.engine.restart_phase),
+            (lambda: _('Open LED Sync'), self.show_window),
+            (lambda: _('Turn Sync off') if self.cfg.sync_enabled else _('Turn Sync on'),
+             self.toggle_sync),
+            (lambda: _('Restart effects'), self.engine.restart_phase),
             None,
-            ('Check for Updates…', lambda: self.update_action.activate(None)),
-            ('Quit', self.quit_app),
+            (lambda: _('Check for Updates…'), lambda: self.update_action.activate(None)),
+            (lambda: _('Quit'), self.quit_app),
         ])
         try:
             self.tray.start()
@@ -538,6 +550,26 @@ class LedSyncApp(Adw.Application):
         if self.window is None:
             self.window = MainWindow(self)
         self.window.present()
+
+    def set_language(self, code: str):
+        """Switch the UI language now: rebuild the window and refresh the tray menu."""
+        if code not in i18n.LANGUAGES or code == self.cfg.language:
+            return
+        self.cfg.language = code
+        self.cfg.save()
+        i18n.set_language(code)
+        self.lookup_action('language').set_state(GLib.Variant('s', code))
+        self.tray_refresh()
+        if self.window is not None:
+            # Rebuild the window in the new language, keeping the selected page.
+            old, self.window = self.window, None
+            sel = getattr(old.listbox.get_selected_row(), 'key', 'sync')
+            self.show_window()
+            row = self.window.side_rows.get(sel)
+            if row:
+                self.window.listbox.select_row(row)
+            old.set_hide_on_close(False)
+            old.destroy()
 
     def toggle_sync(self):
         enabled = not self.cfg.sync_enabled
@@ -571,7 +603,7 @@ class LedSyncApp(Adw.Application):
             except upd.UpdateError as e:
                 result, error = None, str(e)
             except Exception as e:  # noqa: BLE001 - surface anything unexpected to the user
-                result, error = None, f'Unexpected error: {e}'
+                result, error = None, _('Unexpected error: {error}').format(error=e)
             GLib.idle_add(lambda: (done(result, error), False)[1])
         threading.Thread(target=run, daemon=True).start()
 
@@ -590,7 +622,7 @@ class LedSyncApp(Adw.Application):
     def _on_check_updates(self, *_):
         self.show_window()        # results are shown in the window (also from the tray)
         self.update_action.set_enabled(False)
-        self._checking_toast = self.window.notify('Checking for updates…', timeout=0)
+        self._checking_toast = self.window.notify(_('Checking for updates…'), timeout=0)
         self._in_background(upd.fetch_latest, self._on_release_info)
 
     def _on_release_info(self, release, error):
@@ -599,23 +631,24 @@ class LedSyncApp(Adw.Application):
             self._checking_toast.dismiss()
             self._checking_toast = None
         if error:
-            self._alert('Could not check for updates', error, [('ok', 'OK', None)])
+            self._alert(_('Could not check for updates'), error, [('ok', _('OK'), None)])
         elif release is None:
-            self.window.notify('No release has been published yet.')
+            self.window.notify(_('No release has been published yet.'))
         elif not upd.is_newer(release.version):
-            self.window.notify(f'LED Sync {VERSION} is up to date.')
+            self.window.notify(_('LED Sync {version} is up to date.').format(version=VERSION))
         else:
             notes = upd.plain_notes(release.notes)
-            body = f'Version {release.version} is available. You have {VERSION}.'
+            body = _('Version {new} is available. You have {current}.').format(new=release.version, current=VERSION)
             if notes:
                 body += '\n\n' + notes
-            responses = [('later', 'Later', None), ('page', 'Open Release Page', None)]
+            responses = [('later', _('Later'), None), ('page', _('Open Release Page'), None)]
             if upd.installed_from_deb() and release.deb_url:
-                responses.append(('install', 'Install', Adw.ResponseAppearance.SUGGESTED))
+                responses.append(('install', _('Install'), Adw.ResponseAppearance.SUGGESTED))
             else:
-                body += ('\n\nThis copy was not installed from the .deb package. Update it with '
-                         'git pull and ./install.sh, or install the .deb from the release page.')
-            self._alert('Update Available', body, responses,
+                body += '\n\n' + _('This copy was not installed from the .deb package. Update it '
+                                   'with git pull and ./install.sh, or install the .deb from the '
+                                   'release page.')
+            self._alert(_('Update Available'), body, responses,
                         default='install' if responses[-1][0] == 'install' else 'page',
                         on_response=lambda rid: self._on_update_choice(rid, release))
 
@@ -624,22 +657,23 @@ class LedSyncApp(Adw.Application):
             Gtk.UriLauncher.new(release.page_url).launch(self.window, None, None, None)
         elif rid == 'install':
             self.update_action.set_enabled(False)
-            self.window.notify(f'Downloading {release.deb_name}…')
+            self.window.notify(_('Downloading {file}…').format(file=release.deb_name))
             self._in_background(lambda: upd.download_deb(release),
                                 lambda path, err: self._on_downloaded(path, err, release))
 
     def _on_downloaded(self, path, error, release):
         if error:
             self.update_action.set_enabled(True)
-            self._alert('Update failed', error, [('ok', 'OK', None)])
+            self._alert(_('Update failed'), error, [('ok', _('OK'), None)])
             return
         try:
             proc = Gio.Subprocess.new(upd.install_command(path),
                                       Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
         except GLib.Error as e:
             self.update_action.set_enabled(True)
-            self._alert('Update failed', f'Could not start the installer: {e.message}',
-                        [('ok', 'OK', None)])
+            self._alert(_('Update failed'),
+                        _('Could not start the installer: {error}').format(error=e.message),
+                        [('ok', _('OK'), None)])
             return
         proc.communicate_utf8_async(None, None, self._on_installed, release)
 
@@ -651,18 +685,20 @@ class LedSyncApp(Adw.Application):
             out = e.message
         status = proc.get_exit_status() if proc.get_if_exited() else -1
         if status == 0:
-            self._alert('Update Installed',
-                        f'LED Sync {release.version} is installed. Restart LED Sync to use the '
-                        'new version; the lights pause for a few seconds while it restarts.',
-                        [('later', 'Later', None),
-                         ('restart', 'Restart Now', Adw.ResponseAppearance.SUGGESTED)],
+            self._alert(_('Update Installed'),
+                        _('LED Sync {version} is installed. Restart LED Sync to use the new '
+                          'version; the lights pause for a few seconds while it restarts.'
+                          ).format(version=release.version),
+                        [('later', _('Later'), None),
+                         ('restart', _('Restart Now'), Adw.ResponseAppearance.SUGGESTED)],
                         default='restart', on_response=self._on_restart_choice)
         elif status in (126, 127):  # pkexec: authorization dismissed / not authorized
-            self.window.notify('Update cancelled.')
+            self.window.notify(_('Update cancelled.'))
         else:
             tail = '\n'.join((out or '').strip().splitlines()[-6:])
-            self._alert('Update failed', f'The installer exited with code {status}.\n\n{tail}',
-                        [('ok', 'OK', None)])
+            self._alert(_('Update failed'),
+                        _('The installer exited with code {code}.').format(code=status)
+                        + '\n\n' + tail, [('ok', _('OK'), None)])
 
     def _on_restart_choice(self, rid):
         if rid == 'restart':
@@ -679,20 +715,20 @@ class LedSyncApp(Adw.Application):
             developer_name='Huy Pham',
             copyright='© 2026 Huy Pham',
             license_type=Gtk.License.GPL_3_0,
-            comments='Synchronized RGB lighting across all devices on Linux, on top of the '
-                     'OpenRGB SDK server.\n\nUnofficial project, not affiliated with any hardware '
-                     'vendor or the OpenRGB project. Device protocols are undocumented; use at '
-                     'your own risk. NO WARRANTY.',
+            comments=_('Synchronized RGB lighting across all devices on Linux, on top of the '
+                       'OpenRGB SDK server.') + '\n\n' + _(
+                'Unofficial project, not affiliated with any hardware vendor or the OpenRGB '
+                'project. Device protocols are undocumented; use at your own risk. NO WARRANTY.'),
         )
-        dlg.add_credit_section('Device protocols', [
+        dlg.add_credit_section(_('Device protocols'), [
             'OpenRGB https://gitlab.com/CalcProgrammer1/OpenRGB',
             'sonix-keyboard-studio https://github.com/donglover69/sonix-keyboard-studio',
         ])
         dlg.add_legal_section(
-            'Trademarks', None, Gtk.License.CUSTOM,
-            '“Gigabyte”, “AORUS”, “RGB Fusion”, “Keychron”, “Logitech”, “LIGHTSYNC” and other '
-            'product names are trademarks of their respective owners, used only to identify '
-            'compatible hardware.')
+            _('Trademarks'), None, Gtk.License.CUSTOM,
+            _('“Gigabyte”, “AORUS”, “RGB Fusion”, “Keychron”, “Logitech”, “LIGHTSYNC” and other '
+              'product names are trademarks of their respective owners, used only to identify '
+              'compatible hardware.'))
         dlg.present(self.window)
 
 

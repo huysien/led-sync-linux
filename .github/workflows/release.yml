@@ -27,6 +27,9 @@ jobs:
       - name: Check Python syntax
         run: python3 -m py_compile ledsync/*.py tools/*.py
 
+      - name: Check translations
+        run: python3 tools/check_translations.py
+
       - name: Build .deb
         run: ./build-deb.sh
 

@@ -28,10 +28,12 @@ cat > "$MENU" <<DESK
 Type=Application
 Name=LED Sync
 Comment=Synchronize RGB lighting across all devices
+Comment[vi]=Đồng bộ đèn RGB trên mọi thiết bị
 Exec=$BIN
 Icon=preferences-color
 Categories=Utility;Settings;HardwareSettings;
 Keywords=rgb;led;lighting;sync;openrgb;
+Keywords[vi]=rgb;led;đèn;đồng bộ;openrgb;
 DESK
 
 cat > "$AUTO" <<DESK

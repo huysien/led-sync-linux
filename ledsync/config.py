@@ -57,6 +57,7 @@ class DeviceSetting:
 
 @dataclass
 class Config:
+    language: str = 'auto'       # 'auto' (system), 'en', 'vi', … see i18n.LANGUAGES
     sync_enabled: bool = True
     sync: EffectParams = field(default_factory=EffectParams)
     fps: int = 30

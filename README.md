@@ -18,6 +18,7 @@ LED Sync **computes the colors itself and streams them** to every device. All de
 - **Native drivers** for hardware OpenRGB 1.1 cannot drive: Gigabyte Radeon RX 9070 XT GAMING OC (raw I2C) and Keychron K6 (Sonix HID).
 - **Low overhead**: one writer thread per device that keeps only the newest frame, per-device rate caps and change detection. See [Performance](#performance).
 - **Window** (GTK4 / libadwaita) with live previews, and a **top-bar icon** (StatusNotifierItem) to toggle Sync, restart effects or quit.
+- **English and Vietnamese** user interface, following the system language or chosen in **☰ → Language**. The change applies immediately, tray menu included.
 - **Check for Updates** from the app menu: downloads the new `.deb` from GitHub Releases, verifies it, and installs it.
 - **Hotplug**: picks up devices OpenRGB detects later, and starts the OpenRGB server itself if none is running.
 - Pure Python standard library + PyGObject, plus its own minimal OpenRGB SDK client. It needs no compiled code and no pip packages.
@@ -77,7 +78,7 @@ Open **LED Sync** from the application menu, or run `led-sync`. Every change app
 | **Devices** | One page per streamable device: **Follow Sync**, and the device's **own effect** (built-in, or software) used when it doesn't follow Sync or Sync is off. |
 | **Built-in effects only** | Devices that can't take streamed colors. **Mimic Sync** switches them to the built-in effect closest to the Sync effect while Sync is on; otherwise they run their own built-in effect. |
 
-The **↻** button in the header (also in the tray menu) restarts every effect from the beginning, together. The **☰** menu has **Check for Updates…** and **About LED Sync**, which shows the version, license and project links. Closing the window keeps LED Sync running in the top bar; use **Quit** in the tray menu to exit. On quit, streamed devices are left on the built-in effect closest to what they were showing.
+The **↻** button in the header (also in the tray menu) restarts every effect from the beginning, together. The **☰** menu has **Language** (System default, English, Tiếng Việt), **Check for Updates…** and **About LED Sync**, which shows the version, license and project links. Closing the window keeps LED Sync running in the top bar; use **Quit** in the tray menu to exit. On quit, streamed devices are left on the built-in effect closest to what they were showing.
 
 ### Command line
 
@@ -95,6 +96,7 @@ The **↻** button in the header (also in the tray menu) restarts every effect f
 
 | Key | Values |
 |---|---|
+| `language` | `auto` (system language), `en` or `vi` |
 | `sync_enabled` | Sync on or off |
 | `sync` | Shared effect: `effect`, `colors` (1–4 `#rrggbb`), `speed` (1–100), `brightness` (0–100) |
 | `devices` | Per device: `follow_sync`, `mode` (`hardware` or `software`), `hardware` and `software` effect settings, `mimic_sync` |
@@ -179,8 +181,19 @@ GTK4 window, tray icon
 | [`ledsync/app.py`](ledsync/app.py), [`ledsync/tray.py`](ledsync/tray.py) | Window, and tray icon (StatusNotifierItem + dbusmenu over Gio) |
 | [`ledsync/openrgb_setup.py`](ledsync/openrgb_setup.py) | Disables OpenRGB's detectors for natively driven hardware |
 | [`ledsync/update.py`](ledsync/update.py) | Update check against GitHub Releases and verified `.deb` download |
+| [`ledsync/i18n.py`](ledsync/i18n.py), [`ledsync/locales/`](ledsync/locales/) | Translation layer and catalogs |
 
 Device protocols come from [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) (GPL-2.0-or-later) source code, which LED Sync reimplements in Python, plus the Keychron probing described above. Notes on the Sonix keyboard protocol family from [sonix-keyboard-studio](https://github.com/donglover69/sonix-keyboard-studio) guided that probing.
+
+## Translations
+
+The interface is available in English and Vietnamese. Strings are written in English in the code and wrapped in `_()`; each translation is a plain Python dictionary in [`ledsync/locales/`](ledsync/locales/), so no gettext tools or build step are needed. Missing entries fall back to English.
+
+To add a language:
+
+1. Copy `ledsync/locales/vi.py` to `ledsync/locales/<code>.py` (for example `de.py`) and translate the values. Keep `{placeholders}` unchanged.
+2. Add the language to `LANGUAGES` in [`ledsync/i18n.py`](ledsync/i18n.py), with its name written in that language.
+3. Run `tools/check_translations.py`. It lists missing and unused entries and placeholder mismatches; the release workflow runs it too.
 
 ## Publishing a release (maintainers)
 

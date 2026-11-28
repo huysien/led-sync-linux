@@ -20,8 +20,9 @@ LIB=/usr/lib/$PKG
 d() { mkdir -p "$BUILD$1"; }
 
 # ---- program files
-d "$LIB/ledsync"
+d "$LIB/ledsync/locales"
 install -m 0644 ledsync/*.py "$BUILD$LIB/ledsync/"
+install -m 0644 ledsync/locales/*.py "$BUILD$LIB/ledsync/locales/"
 d /usr/bin
 cat > "$BUILD/usr/bin/led-sync" <<EOF
 #!/bin/sh
@@ -36,10 +37,12 @@ cat > "$BUILD/usr/share/applications/$APP_ID.desktop" <<EOF
 Type=Application
 Name=LED Sync
 Comment=Synchronize RGB lighting across all devices
+Comment[vi]=Đồng bộ đèn RGB trên mọi thiết bị
 Exec=led-sync
 Icon=preferences-color
 Categories=Utility;Settings;HardwareSettings;
 Keywords=rgb;led;lighting;sync;openrgb;
+Keywords[vi]=rgb;led;đèn;đồng bộ;openrgb;
 StartupNotify=true
 EOF
 # Start hidden in the tray at login, for every user. Users can turn it off in

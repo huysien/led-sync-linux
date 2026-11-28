@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 from .config import MODE_SOFTWARE, Config, DeviceSetting
 from .devices import Device, FusionGPUDevice, KeychronDevice, OpenRGBDevice, sort_key
+from .i18n import _
 from .effects import EFFECTS_BY_ID, EffectParams, render_spatial, render_uniform
 from .sdk import OpenRGBClient, SDKError
 
@@ -159,7 +160,7 @@ class Engine:
         self.lock = threading.RLock()
         self.running = False
         self.thread: threading.Thread | None = None
-        self.status = 'Starting'
+        self._status: tuple[str, dict] = ('Starting', {})
         self.frame_ms = 0.0
         self.listeners: list = []     # callables notified when the device list changes
         self._epoch = time.monotonic()
@@ -167,6 +168,15 @@ class Engine:
         self.shadowed: list[str] = []   # OpenRGB devices replaced by a native driver
 
     # ---------------------------------------------------------------- public
+    @property
+    def status(self) -> str:
+        """Translated at read time, so a language switch applies to a status set earlier."""
+        text, args = self._status
+        return _(text).format(**args)
+
+    def _set_status(self, text: str, **args):
+        self._status = (text, args)
+
     def start(self):
         try:   # before OpenRGB is (re)started, so its next detection skips them
             from .openrgb_setup import disable_native_detectors
@@ -232,16 +242,17 @@ class Engine:
                          plan.hw[0])
             mimic = (not dev.streamable and self.cfg.sync_enabled and
                      self.cfg.device(dev.key).mimic_sync)
-            pending = '' if self.hw_applied.get(dev.key) == plan.hw else ' (applying…)'
-            return (f'Mimicking Sync: {label}' if mimic else f'Built-in: {label}') + pending
+            pending = '' if self.hw_applied.get(dev.key) == plan.hw else ' ' + _('(applying…)')
+            text = _('Mimicking Sync: {effect}') if mimic else _('Built-in: {effect}')
+            return text.format(effect=label) + pending
         w = self.workers.get(dev.key)
-        head = 'Following Sync' if plan.kind == STREAM_SYNC else 'Software effect'
+        head = _('Following Sync') if plan.kind == STREAM_SYNC else _('Software effect')
         if w is None:
             return head
         st = w.stats
         if st.state == 'error':
-            return f'{head} · write errors ({st.errors})'
-        return f'{head} · {st.fps:.0f} fps · {st.write_ms:.1f} ms'
+            return f'{head} · ' + _('write errors ({n})').format(n=st.errors)
+        return f'{head} · ' + _('{fps} fps · {ms} ms').format(fps=f'{st.fps:.0f}', ms=f'{st.write_ms:.1f}')
 
     # --------------------------------------------------------------- planning
     def _dev(self, key: str) -> Device | None:
@@ -388,10 +399,10 @@ class Engine:
         if self._launched or not self.cfg.launch_openrgb:
             return
         if not os.path.exists(self.cfg.openrgb_appimage):
-            self.status = 'OpenRGB AppImage not found'
+            self._set_status('OpenRGB AppImage not found')
             return
         self._launched = True
-        self.status = 'Starting OpenRGB…'
+        self._set_status('Starting OpenRGB…')
         subprocess.Popen([self.cfg.openrgb_appimage, '--server', '--noautoconnect'],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
@@ -426,7 +437,7 @@ class Engine:
             for d in devs:
                 if d.streamable:
                     self.hw_applied.pop(d.key, None)
-            self.status = f'Connected to OpenRGB · {len(devs)} devices'
+            self._set_status('Connected to OpenRGB · {n} devices', n=len(devs))
         self._notify()
 
     # ------------------------------------------------------------ main loop
@@ -441,8 +452,8 @@ class Engine:
                         self._connect_and_scan()
                     except (OSError, SDKError) as e:
                         log.info('OpenRGB not ready: %s', e)
-                        if not self.status.startswith(('Starting OpenRGB', 'OpenRGB AppImage not found')):
-                            self.status = 'Waiting for OpenRGB…'
+                        if self._status[0] not in ('Starting OpenRGB…', 'OpenRGB AppImage not found'):
+                            self._set_status('Waiting for OpenRGB…')
                         next_scan = now + 3.0
                         self._notify()
                 time.sleep(0.2)
