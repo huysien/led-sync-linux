@@ -24,6 +24,13 @@ SNI_XML = """
     <property name="Status" type="s" access="read"/>
     <property name="IconName" type="s" access="read"/>
     <property name="IconThemePath" type="s" access="read"/>
+    <property name="IconPixmap" type="a(iiay)" access="read"/>
+    <property name="OverlayIconName" type="s" access="read"/>
+    <property name="OverlayIconPixmap" type="a(iiay)" access="read"/>
+    <property name="AttentionIconName" type="s" access="read"/>
+    <property name="AttentionIconPixmap" type="a(iiay)" access="read"/>
+    <property name="AttentionMovieName" type="s" access="read"/>
+    <property name="WindowId" type="i" access="read"/>
     <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
     <property name="ItemIsMenu" type="b" access="read"/>
     <property name="Menu" type="o" access="read"/>
@@ -187,6 +194,14 @@ class TrayIcon:
             'Status': GLib.Variant('s', 'Active'),
             'IconName': GLib.Variant('s', self.icon_name),
             'IconThemePath': GLib.Variant('s', ''),
+            # Unused optional properties: answer with empty values rather than errors.
+            'IconPixmap': GLib.Variant('a(iiay)', []),
+            'OverlayIconName': GLib.Variant('s', ''),
+            'OverlayIconPixmap': GLib.Variant('a(iiay)', []),
+            'AttentionIconName': GLib.Variant('s', ''),
+            'AttentionIconPixmap': GLib.Variant('a(iiay)', []),
+            'AttentionMovieName': GLib.Variant('s', ''),
+            'WindowId': GLib.Variant('i', 0),
             'ToolTip': GLib.Variant('(sa(iiay)ss)', (self.icon_name, [], self.title, '')),
             'ItemIsMenu': GLib.Variant('b', False),
             'Menu': GLib.Variant('o', MENU_PATH),
