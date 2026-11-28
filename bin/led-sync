@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Huy Pham
+# Launcher: runs the in-tree package without installing it.
+ROOT=$(dirname "$(readlink -f "$0")")/..
+PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m ledsync "$@"

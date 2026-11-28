@@ -1,0 +1,265 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Huy Pham
+"""Device backends with a common interface used by the engine.
+
+Every device can run its *own built-in* (hardware) effects. Devices that are `streamable`
+can additionally show colors computed by LED Sync, frame by frame (Sync or software
+effects). Devices that can't be streamed safely (e.g. the Keychron K6, whose every update
+is written to flash) only ever get built-in effects.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from . import gpu_i2c, keychron
+from .effects import hex_to_rgb
+from .sdk import (COLOR_MODE_PER_LED, COLOR_MODE_SPECIFIC, MODE_FLAG_AUTOMATIC_SAVE,
+                  Controller, OpenRGBClient)
+
+log = logging.getLogger(__name__)
+RGB = tuple[int, int, int]
+
+# Display order (also used for spatial effects: the wave flows in this order).
+TYPE_ORDER = ['gpu', 'dram', 'motherboard', 'cooler', 'ledstrip', 'case', 'keyboard', 'mouse']
+
+TYPE_LABELS = {
+    'gpu': 'Graphics card', 'dram': 'RAM', 'motherboard': 'Motherboard', 'keyboard': 'Keyboard',
+    'mouse': 'Mouse', 'cooler': 'Cooler', 'ledstrip': 'LED strip', 'case': 'Case',
+}
+
+SUPPORTED_GPUS = {
+    '1002:7550 1458:2424': 'Gigabyte Radeon RX 9070 XT GAMING OC',
+}
+
+# Closest built-in effect for each LED Sync effect, by (lowercase) name, in preference order.
+CLOSEST = {
+    'static': ['static'],
+    'breathing': ['breathing'],
+    'flashing': ['flashing', 'flash', 'breathing'],
+    'spectrum_cycle': ['spectrum cycle', 'color cycle', 'cycle', 'rainbow'],
+    'color_shift': ['color shift', 'spectrum cycle', 'color cycle', 'cycle'],
+    'rainbow_wave': ['rainbow wave', 'horizontal gradient / rainbow wave', 'wave',
+                     'rainbow', 'spectrum cycle', 'color cycle'],
+    'off': ['off'],
+}
+
+
+@dataclass(frozen=True)
+class HwEffect:
+    id: str
+    label: str
+    has_color: bool
+    has_speed: bool
+    has_brightness: bool
+
+
+def _frac(speed: int) -> float:
+    """UI speed 1..100 (slow..fast) -> 0..1."""
+    return (min(max(speed, 1), 100) - 1) / 99
+
+
+class Device:
+    key: str
+    name: str
+    kind: str
+    led_count: int
+    location: str = ''
+    streamable: bool = True
+
+    # --- built-in effects ---------------------------------------------------
+    def hardware_effects(self) -> list[HwEffect]:
+        return []
+
+    def apply_hardware_effect(self, effect_id: str, color: str, speed: int, brightness: int):
+        """speed 1..100 (slow..fast), brightness 0..100, color '#rrggbb'."""
+        raise NotImplementedError
+
+    def closest_hardware_effect(self, sync_effect: str) -> str | None:
+        effects = self.hardware_effects()
+        by_name = {e.label.lower(): e.id for e in effects}
+        by_name.update({e.id.lower(): e.id for e in effects})
+        for name in CLOSEST.get(sync_effect, []):
+            if name in by_name:
+                return by_name[name]
+        return effects[0].id if effects else None
+
+    # --- streaming ----------------------------------------------------------
+    def prepare(self):
+        """Put the device into a state where write() shows colors directly."""
+
+    def write(self, colors: list[RGB]):
+        raise NotImplementedError
+
+    def release(self):
+        """Streaming stopped (the engine applies the device's next effect itself)."""
+
+
+class OpenRGBDevice(Device):
+    DIRECT_NAMES = ('direct', 'custom')
+
+    def __init__(self, client: OpenRGBClient, ctrl: Controller):
+        self.client = client
+        self.ctrl = ctrl
+        self.key = ctrl.key
+        self.name = ctrl.name
+        self.kind = ctrl.type_name
+        self.led_count = ctrl.led_count
+        self.location = ctrl.location
+        self.direct_idx = next((i for i, m in enumerate(ctrl.modes)
+                                if m.name.lower() in self.DIRECT_NAMES), None)
+        # Streaming into a mode that auto-saves would rewrite flash on every frame.
+        self.streamable = (self.direct_idx is not None and
+                           not ctrl.modes[self.direct_idx].flags & MODE_FLAG_AUTOMATIC_SAVE)
+
+    @property
+    def index(self) -> int:
+        return self.ctrl.index
+
+    def hardware_effects(self) -> list[HwEffect]:
+        out = []
+        for i, m in enumerate(self.ctrl.modes):
+            if i == self.direct_idx:
+                continue
+            out.append(HwEffect(m.name, m.name,
+                                m.color_mode in (COLOR_MODE_SPECIFIC, COLOR_MODE_PER_LED),
+                                m.speed_min != m.speed_max,
+                                m.brightness_min != m.brightness_max))
+        return out
+
+    def apply_hardware_effect(self, effect_id, color, speed, brightness):
+        idx = next((i for i, m in enumerate(self.ctrl.modes) if m.name == effect_id), None)
+        if idx is None:
+            raise ValueError(f'{self.name}: no mode {effect_id!r}')
+        m = self.ctrl.modes[idx]
+        if m.speed_min != m.speed_max:
+            # OpenRGB convention: speed_min is the slow end (works if it counts down too).
+            m.speed = round(m.speed_min + (m.speed_max - m.speed_min) * _frac(speed))
+        if m.brightness_min != m.brightness_max:
+            m.brightness = round(m.brightness_min +
+                                 (m.brightness_max - m.brightness_min) * brightness / 100)
+        r, g, b = hex_to_rgb(color)
+        if m.color_mode == COLOR_MODE_SPECIFIC and m.colors_max > 0:
+            n = max(m.colors_min, 1)
+            m.colors = [r | (g << 8) | (b << 16)] * n
+        self.client.update_mode(self.index, idx, m)
+        if m.color_mode == COLOR_MODE_PER_LED and self.led_count:
+            self.client.update_leds(self.index, [(r, g, b)] * self.led_count)
+
+    def prepare(self):
+        self.client.update_mode(self.index, self.direct_idx, self.ctrl.modes[self.direct_idx])
+
+    def write(self, colors: list[RGB]):
+        self.client.update_leds(self.index, colors)
+
+
+class FusionGPUDevice(Device):
+    """RX 9070 XT GAMING OC over raw I2C (OpenRGB 1.1 can't drive it).
+    Streaming uses the direct register on one zone; built-in effects use the mode register
+    on all four zones."""
+
+    MODES = [  # id, mode value, has_color
+        ('Color Cycle', gpu_i2c.MODE_COLOR_CYCLE, False),
+        ('Static', gpu_i2c.MODE_STATIC, True),
+        ('Breathing', 0x02, True),
+        ('Flashing', 0x03, True),
+        ('Double Flash', 0x04, True),
+        ('Wave', 0x06, False),
+        ('Gradient', 0x07, True),
+        ('Color Shift', 0x08, True),
+        ('Dazzle', 0x0A, False),
+        ('Off', 0x00, False),
+    ]
+
+    def __init__(self, bus: str, name: str, subsystem: str, zones: list[int]):
+        self.bus = bus
+        self.key = f'gpu:fusion2:{subsystem}'
+        self.name = name
+        self.kind = 'gpu'
+        self.led_count = 1
+        self.location = f'I2C {bus} @0x75'
+        self.zones = tuple(zones)
+        self.hw: gpu_i2c.FusionGPU | None = None
+
+    def hardware_effects(self):
+        return [HwEffect(i, i, c, v not in (0x01, 0x00), v != 0x00) for i, v, c in self.MODES]
+
+    def apply_hardware_effect(self, effect_id, color, speed, brightness):
+        value = next(v for i, v, _ in self.MODES if i == effect_id)
+        hw = self.hw or gpu_i2c.FusionGPU(self.bus)
+        try:
+            hw.set_mode(value, hex_to_rgb(color),
+                        speed=1 + round(5 * _frac(speed)),              # 1 slowest .. 6
+                        brightness=max(1, round(10 * brightness / 100)))
+        finally:
+            if hw is not self.hw:
+                hw.close()
+
+    def prepare(self):
+        if self.hw is None:
+            self.hw = gpu_i2c.FusionGPU(self.bus)
+
+    def write(self, colors: list[RGB]):
+        self.hw.set_direct(colors[0], self.zones)
+
+    def release(self):
+        if self.hw is not None:
+            self.hw.close()
+            self.hw = None
+
+    @staticmethod
+    def detect(zones: list[int]) -> 'FusionGPUDevice | None':
+        sub = gpu_i2c.pci_subsystem()
+        if sub not in SUPPORTED_GPUS:
+            return None
+        bus = gpu_i2c.find_bus()
+        if not bus:
+            return None
+        return FusionGPUDevice(bus, SUPPORTED_GPUS[sub], sub, zones)
+
+
+class KeychronDevice(Device):
+    """Keychron K6 on stock firmware: built-in effects only; each change is saved to flash."""
+    streamable = False
+    LABELS = {
+        'static': 'Static', 'keystroke_light_up': 'Keystroke light up',
+        'keystroke_dim': 'Keystroke dim', 'sparkle': 'Sparkle', 'rain': 'Rain',
+        'random_colors': 'Random colors', 'breathing': 'Breathing',
+        'spectrum_cycle': 'Spectrum cycle', 'ring_gradient': 'Ring gradient',
+        'vertical_gradient': 'Vertical gradient', 'rainbow_wave': 'Rainbow wave',
+        'around_edges': 'Around edges', 'keystroke_h_lines': 'Keystroke horizontal lines',
+        'keystroke_tilted_lines': 'Keystroke tilted lines', 'keystroke_ripples': 'Keystroke ripples',
+        'sequence': 'Sequence', 'wave_line': 'Wave line', 'tilted_lines': 'Tilted lines',
+        'back_and_forth': 'Back and forth', 'off': 'Off',
+    }
+    COLORED = {'static', 'keystroke_light_up', 'keystroke_dim', 'sparkle', 'rain', 'breathing',
+               'keystroke_h_lines', 'keystroke_tilted_lines', 'keystroke_ripples'}
+
+    def __init__(self, path: str):
+        self.key = 'keychron:k6'
+        self.name = 'Keychron K6'
+        self.kind = 'keyboard'
+        self.led_count = 84
+        self.location = path
+
+    def hardware_effects(self):
+        return [HwEffect(i, self.LABELS[i], i in self.COLORED, i not in ('static', 'off'),
+                         i != 'off') for i in keychron.EFFECTS]
+
+    def apply_hardware_effect(self, effect_id, color, speed, brightness):
+        path = keychron.find_hidraw()          # hidraw number changes on replug
+        if not path:
+            raise OSError('Keychron K6 not connected')
+        period = round(keychron.MAX_LEVEL * (1 - _frac(speed)))       # 15 = slowest
+        bright = round(keychron.MAX_LEVEL * brightness / 100)
+        keychron.KeychronK6(path).set_effect(effect_id, hex_to_rgb(color), bright, period)
+
+    @staticmethod
+    def detect() -> 'KeychronDevice | None':
+        path = keychron.find_hidraw()
+        return KeychronDevice(path) if path else None
+
+
+def sort_key(d: Device):
+    t = TYPE_ORDER.index(d.kind) if d.kind in TYPE_ORDER else len(TYPE_ORDER)
+    return t, d.name, d.key

@@ -1,0 +1,203 @@
+# LED Sync
+
+Synchronized RGB lighting for Linux, in the spirit of the "Sync" mode in vendor tools such as Gigabyte Control Center: set **one** effect in one place, and every checked device follows it, frame by frame. Devices that aren't synced keep their own effect. LED Sync runs on top of the [OpenRGB](https://openrgb.org) SDK server and adds native drivers for hardware OpenRGB 1.1 cannot drive.
+
+> **Unofficial project.** It is not affiliated with, endorsed by, or supported by Gigabyte, Keychron, Logitech or the OpenRGB project. See [Disclaimer](#disclaimer).
+
+## Why
+
+Vendor "sync" on Linux usually means setting every controller to the same built-in effect, such as *Color Cycle*. Each chip then runs that effect on its own clock, so after a few minutes the motherboard is blue while the mouse is already purple, and some devices don't have the effect at all.
+
+LED Sync **computes the colors itself and streams them** to every device. All devices render the same timestamp, so they always show the same color, including devices that don't have that effect built in.
+
+## Features
+
+- **Sync**: one effect (static, breathing, flashing, spectrum cycle, color shift between up to 4 colors, rainbow wave across devices, off) streamed to every checked device.
+- **Per-device effects** when a device isn't following Sync, or Sync is off: either one of the device's **built-in effects** (no CPU cost) or a **software effect** rendered just for it.
+- **Built-in-only devices** (devices that can't take streamed colors safely) get their own section, with an optional **Mimic Sync** that switches them to the closest built-in effect.
+- **Native drivers** for hardware OpenRGB 1.1 cannot drive: Gigabyte Radeon RX 9070 XT GAMING OC (raw I2C) and Keychron K6 (Sonix HID).
+- **Low overhead**: one writer thread per device that keeps only the newest frame, per-device rate caps and change detection. See [Performance](#performance).
+- **Window** (GTK4 / libadwaita) with live previews, and a **top-bar icon** (StatusNotifierItem) to toggle Sync, restart effects or quit.
+- **Check for Updates** from the app menu: downloads the new `.deb` from GitHub Releases, verifies it, and installs it.
+- **Hotplug**: picks up devices OpenRGB detects later, and starts the OpenRGB server itself if none is running.
+- Pure Python standard library + PyGObject, plus its own minimal OpenRGB SDK client. It needs no compiled code and no pip packages.
+
+## Supported hardware
+
+Any device OpenRGB supports and that has a *Direct* mode can follow Sync. Devices whose Direct mode saves to flash on every update are detected automatically and moved to **Built-in effects only**.
+
+### Tested
+
+| Device | Driver | Follow Sync | Notes |
+|---|---|---|---|
+| Gigabyte B850M AORUS ELITE WIFI6E (ITE IT5711, `048d:5711`) | OpenRGB | Yes | Set the ARGB header LED counts (see [Troubleshooting](#troubleshooting)) |
+| ENE DRAM (RGB RAM) | OpenRGB | Yes | Needs `acpi_enforce_resources=lax` on this AMD board |
+| Logitech G102 LIGHTSYNC | OpenRGB | Yes | OpenRGB lists it twice (also as G203); LED Sync uses one |
+| Gigabyte Radeon RX 9070 XT GAMING OC (PCI subsystem `1458:2424`) | **Native**, I2C `0x75` | Yes | See [GPU notes](#gpu-rx-9070-xt-gaming-oc) |
+| Keychron K6 (wired, `05ac:024f`, stock firmware) | **Native**, HID feature reports | No, built-in effects only | See [Keychron notes](#keychron-k6) |
+
+Tried it with other hardware? Please report the result in an [issue](https://github.com/huysien/led-sync-linux/issues).
+
+## Installation
+
+### Requirements
+
+- **OpenRGB 1.1** with its udev rules installed and `i2c-dev` loaded (see the [OpenRGB docs](https://openrgb.org)). By default LED Sync starts `~/Applications/openrgb/OpenRGB_1.1_x86_64.AppImage --server --noautoconnect` if no server is running. Change `openrgb_appimage` in the config file to use another path, or start the server yourself. Run OpenRGB once before installing LED Sync so its config file exists.
+- Python ≥ 3.10, `python3-gi`, `gir1.2-gtk-4.0` (≥ 4.14) and `gir1.2-adw-1` (≥ 1.5). All of these are preinstalled on Ubuntu 24.04 and later.
+- For the top-bar icon: GNOME's **Ubuntu AppIndicators** extension (`ubuntu-appindicators@ubuntu.com`), or any desktop with a StatusNotifierItem host, such as KDE Plasma.
+
+### Option 1: Debian / Ubuntu package (recommended)
+
+Download the `.deb` from [Releases](https://github.com/huysien/led-sync-linux/releases), or build it yourself:
+
+```sh
+git clone https://github.com/huysien/led-sync-linux.git
+cd led-sync-linux
+./build-deb.sh
+sudo apt install ./dist/led-sync_*_all.deb
+```
+
+The package adds **LED Sync** to the application menu and starts it hidden in the top bar at every login.
+
+### Option 2: per-user install without a package
+
+```sh
+./install.sh
+```
+
+This links `~/.local/bin/led-sync` to the checkout and adds the menu entry and autostart for your user. Do not combine it with the `.deb`: the script refuses to run if the package is installed.
+
+## Usage
+
+Open **LED Sync** from the application menu, or run `led-sync`. Every change applies immediately and is saved to `~/.config/led-sync/config.json`.
+
+| Page | What it does |
+|---|---|
+| **Sync** | Turns Sync on or off, sets the shared effect (with a live preview), and lists which devices follow it. *Advanced* sets the frame rate and the GPU update rate. |
+| **Devices** | One page per streamable device: **Follow Sync**, and the device's **own effect** (built-in, or software) used when it doesn't follow Sync or Sync is off. |
+| **Built-in effects only** | Devices that can't take streamed colors. **Mimic Sync** switches them to the built-in effect closest to the Sync effect while Sync is on; otherwise they run their own built-in effect. |
+
+The **↻** button in the header (also in the tray menu) restarts every effect from the beginning, together. The **☰** menu has **Check for Updates…** and **About LED Sync**, which shows the version, license and project links. Closing the window keeps LED Sync running in the top bar; use **Quit** in the tray menu to exit. On quit, streamed devices are left on the built-in effect closest to what they were showing.
+
+### Command line
+
+| Command | Purpose |
+|---|---|
+| `led-sync` | Open the window |
+| `led-sync --hidden` | Run in the top bar only (used at login) |
+| `led-sync --headless` | Run without any GUI, logging device status every 5 s |
+| `led-sync --list` | List devices, whether they can stream, and their built-in effects |
+| `led-sync --setup-openrgb` | Disable OpenRGB's own drivers for hardware LED Sync drives natively (also done automatically at startup) |
+
+### Configuration file
+
+`~/.config/led-sync/config.json` is written by the window; you can also edit it while LED Sync is not running.
+
+| Key | Values |
+|---|---|
+| `sync_enabled` | Sync on or off |
+| `sync` | Shared effect: `effect`, `colors` (1–4 `#rrggbb`), `speed` (1–100), `brightness` (0–100) |
+| `devices` | Per device: `follow_sync`, `mode` (`hardware` or `software`), `hardware` and `software` effect settings, `mimic_sync` |
+| `fps` | Frame rate of the effect engine (default 30) |
+| `max_fps` | Per-device-type caps, e.g. `{"gpu": 10, "dram": 20}` |
+| `min_delta` | Per-device-type minimum color change before a frame is sent (`gpu`: 6) |
+| `openrgb_appimage`, `openrgb_host`, `openrgb_port`, `launch_openrgb` | How to reach (or start) the OpenRGB server |
+
+### Updating
+
+Choose **☰ → Check for Updates…** in the window, or **Check for Updates…** in the tray menu. LED Sync checks the [latest release](https://github.com/huysien/led-sync-linux/releases/latest) on GitHub and, if a newer version exists, shows what changed with three options:
+
+- **Install** downloads the `.deb`, checks it against the SHA-256 checksum GitHub publishes for the file, and installs it with `apt`. The system asks for your password. Then choose **Restart Now** to restart LED Sync with the new version; the lights pause for a few seconds.
+- **Open Release Page** opens the release in your browser.
+- **Later** closes the dialog.
+
+LED Sync connects to GitHub only when you choose this menu item; it never checks in the background. If you installed with `install.sh`, update with `git pull` and run `./install.sh` again.
+
+## Performance
+
+- Effects are evaluated **once per frame per parameter set**. With Sync, that is one color for the whole system.
+- Each streamed device has **its own writer thread that keeps only the newest frame**. A slow bus (SMBus RAM, GPU I2C) drops stale frames instead of queuing them or delaying other devices.
+- **Per-device-type rate caps** (`max_fps`) and **change detection** (`min_delta`): identical frames aren't resent, apart from a slow keepalive. A static color costs almost nothing.
+- Built-in effects are written **once** per change, in a background thread, after the settings stop changing.
+
+Measured on the development machine (Sync on, 5 streamed devices, window open): about **6% of one CPU core** in total, of which the GPU I2C link is ~5%, the window's live preview ~2.5% while visible, and everything else under 1%. Memory: ~150 MB for LED Sync (mostly GTK), ~31 MB for the OpenRGB server.
+
+### GPU (RX 9070 XT GAMING OC)
+
+The `amdgpu` driver busy-waits on I2C transfers: each 64-byte packet costs about 9 ms of CPU, and the card's controller rejects shorter packets. LED Sync therefore updates the GPU at most 10 times per second (adjustable under *Advanced*) and only when a color channel changes by at least 6. The GPU has a single logical zone, so this is hard to notice on slow effects.
+
+If games stutter while the GPU follows Sync, uncheck it and give it a built-in effect: it then costs nothing.
+
+### Keychron K6
+
+The K6's stock firmware has no way to receive colors in real time. Every effect change is **written to the keyboard's flash memory**, which was confirmed by unplugging it with no software running. OpenRGB's *Custom* mode only turns its LEDs off and also persists. LED Sync therefore never streams to it: it writes a built-in effect only after the settings have been stable for one second. Probing notes and the probe tool are in [`tools/keychron_probe.py`](tools/keychron_probe.py).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "Waiting for OpenRGB…" | Start OpenRGB with `--server`, or set `openrgb_appimage` in the config to where your OpenRGB is. |
+| Fans on ARGB headers stay dark, or only part of a fan changes | The header's LED count is too low. OpenRGB defaults to 0. Set it larger than the real number (unused LEDs are ignored), e.g. in OpenRGB's GUI (*Resize zone*), then restart LED Sync. |
+| RGB RAM missing on an AMD board | Add `acpi_enforce_resources=lax` to the kernel command line (SMBus resource conflict with ACPI) and reboot. |
+| A device is listed twice | Two OpenRGB drivers expose the same hardware. LED Sync only checks the first one; leave the second unchecked. |
+| GPU or keyboard misbehaves after installing on a new machine | Run `led-sync --setup-openrgb`, then restart the OpenRGB server. |
+| No top-bar icon | Run `gnome-extensions enable ubuntu-appindicators@ubuntu.com`. |
+
+### Uninstall
+
+```sh
+sudo apt remove led-sync      # if installed from the .deb
+./install.sh --uninstall      # if installed with install.sh
+```
+
+Your settings in `~/.config/led-sync/` are kept. Delete that folder to remove them, and `~/.cache/led-sync/` to remove downloaded updates. OpenRGB detectors disabled by LED Sync stay disabled; re-enable them in OpenRGB's settings if needed.
+
+## How it works
+
+```
+GTK4 window, tray icon
+        │
+     Engine ── plan per device: follow Sync | own software effect | built-in effect
+        │      effects: color = f(shared time, LED position)
+        ├── writer thread per streamed device (latest frame wins, rate cap, change detection)
+        │      ├── OpenRGB SDK client (protocol 5) ── OpenRGB server ── motherboard, RAM, mouse, …
+        │      └── raw I2C (AMDGPU "OEM" bus, address 0x75) ── RX 9070 XT GAMING OC
+        └── built-in effects, written once per change
+               ├── OpenRGB UpdateMode
+               ├── GPU mode register (0x12)
+               └── Keychron K6 effect pages (HID feature reports)
+```
+
+| File | Role |
+|---|---|
+| [`ledsync/sdk.py`](ledsync/sdk.py) | Minimal OpenRGB SDK client: enumerate controllers, switch modes, stream LED colors |
+| [`ledsync/gpu_i2c.py`](ledsync/gpu_i2c.py) | RX 9070 XT GAMING OC LED controller over I2C; packet format from OpenRGB's RGB Fusion 2 Blackwell GPU driver |
+| [`ledsync/keychron.py`](ledsync/keychron.py) | Keychron K6 built-in effects; command sequence from OpenRGB's Keychron driver |
+| [`ledsync/devices.py`](ledsync/devices.py) | Common device interface and built-in effect lists |
+| [`ledsync/effects.py`](ledsync/effects.py) | Effects as pure functions of time and LED position |
+| [`ledsync/engine.py`](ledsync/engine.py) | Per-device planning, frame loop, writer threads, rate limiting |
+| [`ledsync/app.py`](ledsync/app.py), [`ledsync/tray.py`](ledsync/tray.py) | Window, and tray icon (StatusNotifierItem + dbusmenu over Gio) |
+| [`ledsync/openrgb_setup.py`](ledsync/openrgb_setup.py) | Disables OpenRGB's detectors for natively driven hardware |
+| [`ledsync/update.py`](ledsync/update.py) | Update check against GitHub Releases and verified `.deb` download |
+
+Device protocols come from [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) (GPL-2.0-or-later) source code, which LED Sync reimplements in Python, plus the Keychron probing described above. Notes on the Sonix keyboard protocol family from [sonix-keyboard-studio](https://github.com/donglover69/sonix-keyboard-studio) guided that probing.
+
+## Publishing a release (maintainers)
+
+1. Bump `VERSION` in `ledsync/__init__.py` and commit.
+2. Tag and push: `git tag v1.2.3 && git push origin main v1.2.3`.
+
+The [Release workflow](.github/workflows/release.yml) checks that the tag matches `VERSION`, builds the `.deb`, and publishes a GitHub Release with the package attached and generated notes. Installed copies then see it under **Check for Updates…**.
+
+## Disclaimer
+
+- **Not affiliated with any vendor.** "Gigabyte", "AORUS", "RGB Fusion", "Keychron", "Logitech", "LIGHTSYNC" and other product names are trademarks of their respective owners. They are used here only to say which hardware this software works with.
+- **Undocumented protocols, use at your own risk.** The device protocols are not officially documented. Hardware revisions and firmware versions may behave differently. Sending data to a device could make it malfunction, and in the worst case could permanently damage it. Some devices, such as the Keychron K6, store every change in flash memory, which has limited write endurance. Using this software may affect your manufacturer warranty.
+- **Performance.** Streaming colors uses some CPU, and on some systems talking to the GPU's LED controller may interfere with games. Turn devices off Sync if you notice problems.
+- **No warranty.** This program is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**, without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The authors are not liable for any damage to hardware, data loss, or other harm arising from its use. See sections 15–17 of the [GPL-3.0](LICENSE).
+
+## License
+
+Copyright © 2026 Huy Pham
+
+This program is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License** as published by the Free Software Foundation, either **version 3** of the License, or (at your option) any later version. See [LICENSE](LICENSE).
