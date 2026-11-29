@@ -91,8 +91,9 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
     """Edits an EffectParams in place (LED Sync's own effects)."""
 
     def __init__(self, params: EffectParams, engine: Engine, on_change, title=None,
-                 description=None):
+                 description=None, sync=False):
         super().__init__(title=_('Effect') if title is None else title, description=description)
+        self.sync = sync
         self.p = params
         self.engine = engine
         self.on_change = on_change
@@ -129,6 +130,13 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
         self.wave_row.connect('notify::value',
                               lambda r, _p: self._set('wave_size')(int(r.get_value())))
         self.add(self.wave_row)
+        self.native_row = Adw.ActionRow(
+            title=_('Uses each device’s own built-in effect'),
+            subtitle=_('Every device draws this effect itself, along its real LED layout. '
+                       'Speed and brightness apply to all of them; the preview is only an '
+                       'approximation.'))
+        self.native_row.add_prefix(Gtk.Image(icon_name='dialog-information-symbolic'))
+        self.add(self.native_row)
         self.add(scale_row(_('Brightness'), 0, 100, params.brightness, self._set('brightness')))
         self._update_visibility()
 
@@ -155,8 +163,10 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
         shown = int(self.ncolors.get_value()) if multi else info.n_colors
         for i, row in enumerate(self.color_rows):
             row.set_visible(i < shown)
+        native = self.sync and info.native
         self.speed_row.set_visible(info.uses_speed)
-        self.wave_row.set_visible(info.spatial)
+        self.wave_row.set_visible(info.spatial and not native)
+        self.native_row.set_visible(native)
 
     def _on_effect(self, row, _):
         self.p.effect = EFFECTS[row.get_selected()].id
@@ -230,7 +240,8 @@ class SyncPage(Adw.PreferencesPage):
         self.sync_row.connect('notify::active', self._on_sync)
         g.add(self.sync_row)
 
-        self.add(SoftwareEffectEditor(cfg.sync, eng, win.save_later, title=_('Sync effect')))
+        self.add(SoftwareEffectEditor(cfg.sync, eng, win.save_later, title=_('Sync effect'),
+                                      sync=True))
 
         self.g_dev = Adw.PreferencesGroup(
             title=_('Devices following Sync'),
@@ -514,7 +525,8 @@ class MainWindow(Adw.ApplicationWindow):
         eng = self.engine
         self.title.set_subtitle(eng.status)
         self.refresh_banner()
-        n = sum(1 for d in eng.devices if (p := eng.plans.get(d.key)) and p.kind == STREAM_SYNC)
+        n = sum(1 for d in eng.devices if (p := eng.plans.get(d.key))
+                and (p.kind == STREAM_SYNC or p.via_sync))
         self.side_rows['sync'].set_subtitle(
             _('On · {n} devices').format(n=n) if self.cfg.sync_enabled else _('Off'))
         for d in eng.devices:

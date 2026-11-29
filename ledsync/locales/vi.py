@@ -89,6 +89,11 @@ TRANSLATIONS = {
     'Software effect': 'Hiệu ứng phần mềm',
     'Mimicking Sync: {effect}': 'Bắt chước Đồng bộ: {effect}',
     'Built-in: {effect}': 'Có sẵn: {effect}',
+    'built-in {effect}': 'hiệu ứng có sẵn {effect}',
+    'Uses each device’s own built-in effect': 'Dùng hiệu ứng có sẵn của từng thiết bị',
+    'Every device draws this effect itself, along its real LED layout. Speed and brightness apply to all of them; the preview is only an approximation.':
+        'Mỗi thiết bị tự vẽ hiệu ứng này theo đúng bố cục LED thật của nó. Tốc độ và độ sáng '
+        'áp dụng cho tất cả; ô xem trước chỉ mang tính minh họa.',
     '(applying…)': '(đang áp dụng…)',
     '{fps} fps · {ms} ms': '{fps} khung/giây · {ms} ms',
     'write errors ({n})': 'lỗi gửi lệnh ({n})',

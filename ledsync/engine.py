@@ -50,6 +50,7 @@ HARDWARE = 'hardware'
 class Plan:
     kind: str                      # STREAM_SYNC | STREAM_OWN | HARDWARE
     hw: tuple | None = None        # (effect_id, color, speed, brightness) for HARDWARE
+    via_sync: bool = False         # HARDWARE chosen to follow a 'native' Sync effect
 
     @property
     def streaming(self) -> bool:
@@ -278,7 +279,12 @@ class Engine:
             mimic = (not dev.streamable and self.cfg.sync_enabled and
                      self.cfg.device(dev.key).mimic_sync)
             pending = '' if self.hw_applied.get(dev.key) == plan.hw else ' ' + _('(applying…)')
-            text = _('Mimicking Sync: {effect}') if mimic else _('Built-in: {effect}')
+            if plan.via_sync:
+                text = _('Following Sync') + ' · ' + _('built-in {effect}')
+            elif mimic:
+                text = _('Mimicking Sync: {effect}')
+            else:
+                text = _('Built-in: {effect}')
             return text.format(effect=label) + pending
         w = self.workers.get(dev.key)
         head = _('Following Sync') if plan.kind == STREAM_SYNC else _('Software effect')
@@ -336,6 +342,13 @@ class Engine:
         s = cfg.device(dev.key)
         if dev.streamable:
             if cfg.sync_enabled and self.follows_sync(dev):
+                info = EFFECTS_BY_ID.get(cfg.sync.effect)
+                if info and info.native:
+                    # e.g. rainbow wave: every device's firmware draws its own, along its
+                    # real LED layout; LED Sync just picks it and sets speed/brightness.
+                    hw = self._closest_hw(dev, cfg.sync)
+                    if hw:
+                        return Plan(HARDWARE, hw, via_sync=True)
                 return Plan(STREAM_SYNC)
             if s.mode == MODE_SOFTWARE:
                 return Plan(STREAM_OWN)

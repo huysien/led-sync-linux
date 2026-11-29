@@ -80,9 +80,14 @@ class Device:
         effects = self.hardware_effects()
         by_name = {e.label.lower(): e.id for e in effects}
         by_name.update({e.id.lower(): e.id for e in effects})
-        for name in CLOSEST.get(sync_effect, []):
+        for name in CLOSEST.get(sync_effect, []):   # in order of preference
             if name in by_name:
                 return by_name[name]
+            # Numbered variants, e.g. the IT5711's "Wave 1" .. "Wave 4".
+            numbered = sorted(eid for label, eid in by_name.items()
+                              if label.startswith(name + ' '))
+            if numbered:
+                return numbered[0]
         return effects[0].id if effects else None
 
     # --- streaming ----------------------------------------------------------

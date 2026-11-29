@@ -63,6 +63,9 @@ class EffectInfo:
     # breath, a flash, a full spectrum, one color of a color shift, one wave step.
     slow: float = 60.0
     fast: float = 1.0
+    # In Sync, run each device's own built-in version instead of streaming: the firmware
+    # knows its LED layout, which LED Sync doesn't (true for rainbow waves).
+    native: bool = False
 
 
 EFFECTS = [
@@ -73,7 +76,7 @@ EFFECTS = [
                slow=60.0, fast=1.5),
     EffectInfo('color_shift', 'Color shift (between chosen colors)', 4, True, False,
                slow=15.0, fast=0.6),
-    EffectInfo('rainbow_wave', 'Rainbow wave', 0, True, True, slow=30.0, fast=1.0),
+    EffectInfo('rainbow_wave', 'Rainbow wave', 0, True, True, slow=30.0, fast=1.0, native=True),
     EffectInfo('off', 'Off', 0, False, False),
 ]
 EFFECTS_BY_ID = {e.id: e for e in EFFECTS}
