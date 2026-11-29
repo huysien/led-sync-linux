@@ -122,6 +122,13 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
 
         self.speed_row = scale_row(_('Speed'), 1, 100, params.speed, self._set('speed'))
         self.add(self.speed_row)
+        self.wave_row = Adw.SpinRow.new_with_range(4, 120, 1)
+        self.wave_row.set_title(_('Wave length (LEDs)'))
+        self.wave_row.set_subtitle(_('LEDs for one full rainbow; about one fan is 8–24'))
+        self.wave_row.set_value(params.wave_size)
+        self.wave_row.connect('notify::value',
+                              lambda r, _p: self._set('wave_size')(int(r.get_value())))
+        self.add(self.wave_row)
         self.add(scale_row(_('Brightness'), 0, 100, params.brightness, self._set('brightness')))
         self._update_visibility()
 
@@ -135,7 +142,7 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
         t = time.monotonic() - self.engine._epoch
         info = EFFECTS_BY_ID.get(self.p.effect)
         if info and info.spatial:
-            return render_spatial(self.p, t, [i / 48 for i in range(48)])
+            return render_spatial(self.p, t, list(range(48)))
         return [render_uniform(self.p, t)]
 
     def _info(self):
@@ -149,6 +156,7 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
         for i, row in enumerate(self.color_rows):
             row.set_visible(i < shown)
         self.speed_row.set_visible(info.uses_speed)
+        self.wave_row.set_visible(info.spatial)
 
     def _on_effect(self, row, _):
         self.p.effect = EFFECTS[row.get_selected()].id

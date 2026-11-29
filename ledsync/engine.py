@@ -138,8 +138,10 @@ class DeviceWorker(threading.Thread):
             return True
         if self.min_delta <= 0:
             return a != b
-        d = self.min_delta
         for x, y in zip(a, b):
+            # Relative threshold: full steps when bright, single steps when dim, so slow
+            # fades near black (breathing) don't jump in visible notches.
+            d = max(1, min(self.min_delta, max(max(x), max(y)) // 16))
             if abs(x[0] - y[0]) >= d or abs(x[1] - y[1]) >= d or abs(x[2] - y[2]) >= d:
                 return True
         return False   # small drifts are caught up by the keepalive resend
@@ -695,12 +697,9 @@ class Engine:
             return
         info = EFFECTS_BY_ID.get(p.effect)
         if info and info.spatial:
-            devs = sorted(devs, key=sort_key)
-            n = len(devs)
-            for i, d in enumerate(devs):
-                cnt = max(1, d.led_count)
-                pos = [(i + j / cnt) / n for j in range(cnt)]
-                self.workers[d.key].submit(render_spatial(p, t, pos))
+            # Same wave length and phase along every zone; no fake cross-device layout.
+            for d in devs:
+                self.workers[d.key].submit(render_spatial(p, t, d.led_zone_index()))
         else:
             c = render_uniform(p, t)
             for d in devs:

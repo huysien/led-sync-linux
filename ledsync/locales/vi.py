@@ -46,6 +46,8 @@ TRANSLATIONS = {
     'Color {n}': 'Màu {n}',
     'Speed': 'Tốc độ',
     'Brightness': 'Độ sáng',
+    'Wave length (LEDs)': 'Độ dài sóng (số LED)',
+    'LEDs for one full rainbow; about one fan is 8–24': 'Số LED cho một vòng cầu vồng; một quạt khoảng 8–24 LED',
 
     # --- effects
     'Static color': 'Màu tĩnh',

@@ -37,7 +37,8 @@ def _lerp(a: RGB, b: RGB, t: float) -> RGB:
 
 
 def period_seconds(speed: int, slow: float = 60.0, fast: float = 1.0) -> float:
-    """Map speed 1..100 to a cycle period, log-scaled so the slow end has fine control."""
+    """Map speed 1..100 to a cycle period between `slow` and `fast` seconds, log-scaled so
+    the slow end has fine control."""
     s = min(max(speed, 1), 100)
     return slow * (fast / slow) ** ((s - 1) / 99)
 
@@ -48,6 +49,7 @@ class EffectParams:
     colors: list[str] = field(default_factory=lambda: ['#ff0000', '#0000ff'])
     speed: int = 20
     brightness: int = 100
+    wave_size: int = 24        # rainbow wave: LEDs per full rainbow (about one fan)
 
 
 @dataclass(frozen=True)
@@ -57,18 +59,31 @@ class EffectInfo:
     n_colors: int      # how many user colors it uses (0 = none)
     uses_speed: bool
     spatial: bool      # color depends on LED position
+    # Period range for speed 1 (slow) .. 100 (fast), in seconds, chosen per effect: a
+    # breath, a flash, a full spectrum, one color of a color shift, one wave step.
+    slow: float = 60.0
+    fast: float = 1.0
 
 
 EFFECTS = [
     EffectInfo('static', 'Static color', 1, False, False),
-    EffectInfo('breathing', 'Breathing', 1, True, False),
-    EffectInfo('flashing', 'Flashing', 1, True, False),
-    EffectInfo('spectrum_cycle', 'Spectrum cycle (one color at a time)', 0, True, False),
-    EffectInfo('color_shift', 'Color shift (between chosen colors)', 4, True, False),
-    EffectInfo('rainbow_wave', 'Rainbow wave', 0, True, True),
+    EffectInfo('breathing', 'Breathing', 1, True, False, slow=10.0, fast=1.5),
+    EffectInfo('flashing', 'Flashing', 1, True, False, slow=3.0, fast=0.25),
+    EffectInfo('spectrum_cycle', 'Spectrum cycle (one color at a time)', 0, True, False,
+               slow=60.0, fast=1.5),
+    EffectInfo('color_shift', 'Color shift (between chosen colors)', 4, True, False,
+               slow=15.0, fast=0.6),
+    EffectInfo('rainbow_wave', 'Rainbow wave', 0, True, True, slow=30.0, fast=1.0),
     EffectInfo('off', 'Off', 0, False, False),
 ]
 EFFECTS_BY_ID = {e.id: e for e in EFFECTS}
+
+FLASH_ON = 0.35        # fraction of a flashing period the light is on
+
+
+def _period(p: EffectParams) -> float:
+    info = EFFECTS_BY_ID.get(p.effect)
+    return period_seconds(p.speed, info.slow, info.fast) if info else period_seconds(p.speed)
 
 
 def render_uniform(p: EffectParams, t: float) -> RGB:
@@ -80,13 +95,13 @@ def render_uniform(p: EffectParams, t: float) -> RGB:
         return 0, 0, 0
     if e == 'static':
         return _scale(cols[0], k)
-    per = period_seconds(p.speed)
+    per = _period(p)
     if e == 'breathing':
         phase = (t / per) % 1.0
         v = 0.5 - 0.5 * math.cos(2 * math.pi * phase)
         return _scale(cols[0], k * v * v)  # squared: perceptually smoother fade
     if e == 'flashing':
-        on = ((t / per) % 1.0) < 0.15
+        on = ((t / per) % 1.0) < FLASH_ON
         return _scale(cols[0], k) if on else (0, 0, 0)
     if e == 'spectrum_cycle':
         return _hsv(t / per, 1.0, k)
@@ -94,7 +109,7 @@ def render_uniform(p: EffectParams, t: float) -> RGB:
         n = len(cols)
         if n == 1:
             return _scale(cols[0], k)
-        x = (t / per * n) % n
+        x = (t / per) % n          # `per` = time spent on each color (hold + fade)
         i = int(x)
         f = x - i
         f = f * f * (3 - 2 * f)  # smoothstep: linger a bit on each chosen color
@@ -102,11 +117,14 @@ def render_uniform(p: EffectParams, t: float) -> RGB:
     return _scale(cols[0], k)
 
 
-def render_spatial(p: EffectParams, t: float, positions: list[float]) -> list[RGB]:
+def render_spatial(p: EffectParams, t: float, led_index: list[int]) -> list[RGB]:
+    """Per-LED colors. `led_index` is each LED's position within its own strip/zone (0, 1,
+    2, …), so the wave runs along every fan, header or stick with the same length and phase,
+    whatever the device; LEDs a header doesn't really have are simply never seen."""
     k = p.brightness / 100.0
-    per = period_seconds(p.speed)
     if p.effect == 'rainbow_wave':
-        base = t / per
-        return [_hsv(base - x, 1.0, k) for x in positions]
+        base = t / _period(p)
+        size = max(2, p.wave_size)
+        return [_hsv(base - i / size, 1.0, k) for i in led_index]
     c = render_uniform(p, t)
-    return [c] * len(positions)
+    return [c] * len(led_index)

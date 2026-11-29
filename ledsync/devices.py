@@ -86,6 +86,10 @@ class Device:
         return effects[0].id if effects else None
 
     # --- streaming ----------------------------------------------------------
+    def led_zone_index(self) -> list[int]:
+        """Each LED's position within its own zone (strip, fan header, RAM stick)."""
+        return list(range(max(1, self.led_count)))
+
     def prepare(self):
         """Put the device into a state where write() shows colors directly."""
 
@@ -116,6 +120,12 @@ class OpenRGBDevice(Device):
     @property
     def index(self) -> int:
         return self.ctrl.index
+
+    def led_zone_index(self) -> list[int]:
+        out = []
+        for z in self.ctrl.zones:
+            out.extend(range(z.leds_count))
+        return out if len(out) == self.led_count else list(range(max(1, self.led_count)))
 
     def hardware_effects(self) -> list[HwEffect]:
         out = []
