@@ -27,7 +27,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import openrgb_runtime
+from . import logitech, openrgb_runtime
 from .config import MODE_SOFTWARE, Config, DeviceSetting
 from .openrgb_setup import disable_native_detectors
 from .devices import Device, FusionGPUDevice, KeychronDevice, OpenRGBDevice, sort_key
@@ -179,6 +179,7 @@ class Engine:
         self._next_launch = 0.0
         self._rescan = threading.Event()
         self._prepare_retry: dict[str, float] = {}   # key -> earliest next attempt
+        self._onboard_checked: set[tuple] = set()
 
     # ---------------------------------------------------------------- public
     @property
@@ -499,12 +500,15 @@ class Engine:
         devs: list[Device] = list(self.native_devices)
         kb_native = any(isinstance(d, KeychronDevice) for d in self.native_devices)
         gpu_native = any(isinstance(d, FusionGPUDevice) for d in self.native_devices)
+        keep = self._dedupe(self.openrgb_devices)
         for d in self.openrgb_devices:
             # Native drivers take precedence over OpenRGB's (broken) ones for the same
             # hardware; drop OpenRGB's copy so two drivers never fight over a device.
             if gpu_native and d.kind == 'gpu' and 'AMDGPU' in d.location:
                 continue
             if kb_native and 'Keychron' in d.name:
+                continue
+            if d.key not in keep:
                 continue
             devs.append(d)
         kept = {d.key for d in devs}
@@ -520,6 +524,47 @@ class Engine:
             self._set_status('Connected to OpenRGB · {n} devices', n=len(devs))
         elif not n_rgb and self._status[0] == 'Starting':
             self._set_status('Waiting for OpenRGB…')
+
+    # OpenRGB drivers that, when they take direct LED control, also change how the device
+    # itself behaves. Logitech's HID++ 2.0 driver switches the mouse to host mode, so the
+    # DPI button stops working (G Hub would handle it); the legacy per-model driver for the
+    # same mouse leaves the firmware in onboard mode.
+    INTRUSIVE_DRIVERS = ('Logitech HID++ 2.0 Device',)
+
+    def _dedupe(self, devs: list[Device]) -> set[str]:
+        """One physical device can be exposed by two OpenRGB drivers on the same HID path
+        (e.g. G102 via HID++ and via the legacy G203 driver). Keep exactly one, so the
+        other one is never written to, preferring drivers that don't take over the device."""
+        groups: dict[str, list[Device]] = {}
+        for d in devs:
+            loc = d.location if d.location.startswith('HID:') else d.key
+            groups.setdefault(loc, []).append(d)
+        keep = set()
+        for group in groups.values():
+            best = min(group, key=lambda d: (
+                getattr(getattr(d, 'ctrl', None), 'description', '') in self.INTRUSIVE_DRIVERS,
+                group.index(d)))
+            keep.add(best.key)
+            for d in group:
+                if d is not best and d.ctrl.description in self.INTRUSIVE_DRIVERS:
+                    self._restore_onboard(d)
+        return keep
+
+    def _restore_onboard(self, dev: Device):
+        """Undo a host-mode switch the skipped HID++ driver may have left (once per
+        connection of the device), so the mouse's own buttons (DPI) work again."""
+        mark = (dev.location, dev.ctrl.serial)
+        if mark in self._onboard_checked:
+            return
+        self._onboard_checked.add(mark)
+        try:
+            switched = logitech.ensure_onboard_mode(dev.location)
+        except OSError as e:
+            log.info('%s: could not check onboard mode (%s)', dev.name, e)
+            return
+        if switched:
+            log.info('%s: switched back to onboard mode (DPI button handled by the mouse)',
+                     dev.name)
 
     def _scan_native(self) -> bool:
         """Detect hot-plugged natively driven devices. Returns True if the set changed."""

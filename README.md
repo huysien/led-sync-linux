@@ -37,7 +37,7 @@ Any device OpenRGB supports and that has a *Direct* mode can follow Sync. Device
 |---|---|---|---|
 | Gigabyte B850M AORUS ELITE WIFI6E (ITE IT5711, `048d:5711`) | OpenRGB | Yes | ARGB headers start at 120 LEDs; adjustable on the device page |
 | ENE DRAM (RGB RAM) | OpenRGB | Yes | Needs `acpi_enforce_resources=lax` on this AMD board |
-| Logitech G102 LIGHTSYNC | OpenRGB | Yes | OpenRGB lists it twice (also as G203); LED Sync uses one |
+| Logitech G102 LIGHTSYNC | OpenRGB (legacy G203 driver) | Yes | OpenRGB lists it twice. LED Sync uses the legacy G203 driver, because the HID++ 2.0 one switches the mouse to host mode and its DPI button stops working (see [Troubleshooting](#troubleshooting)) |
 | Gigabyte Radeon RX 9070 XT GAMING OC (PCI subsystem `1458:2424`) | **Native**, I2C `0x75` | Yes | See [GPU notes](#gpu-rx-9070-xt-gaming-oc) |
 | Keychron K6 (wired, `05ac:024f`, stock firmware) | **Native**, HID feature reports | No, built-in effects only | See [Keychron notes](#keychron-k6) |
 
@@ -159,7 +159,7 @@ The K6's stock firmware has no way to receive colors in real time. Every effect 
 | "Waiting for OpenRGB…" | OpenRGB is starting (device detection takes a few seconds), or it exits right away: run its command with `--server` in a terminal to see why. |
 | Fans on ARGB headers stay dark, or only part of a fan changes | The header's LED count is too low (OpenRGB defaults to 0). Open the motherboard's page in LED Sync and raise **LED count** for that header above the real number; unused LEDs are ignored. |
 | RGB RAM missing on an AMD board | Add `acpi_enforce_resources=lax` to the kernel command line (SMBus resource conflict with ACPI) and reboot. |
-| A device is listed twice | Two OpenRGB drivers expose the same hardware. LED Sync only checks the first one; leave the second unchecked. |
+| Mouse DPI button does nothing | OpenRGB's Logitech HID++ driver switched the mouse to *host mode*, where the firmware leaves the DPI button to Logitech G Hub. LED Sync drives such mice through OpenRGB's legacy per-model driver instead and switches the mouse back to onboard mode at startup. To check or fix it by hand: `tools/logitech_mode.py get` / `onboard`. Unplugging the mouse also resets it. |
 | GPU or keyboard misbehaves after installing on a new machine | Run `led-sync --setup-openrgb`, then restart the OpenRGB server. |
 | No top-bar icon | Run `gnome-extensions enable ubuntu-appindicators@ubuntu.com`. |
 
