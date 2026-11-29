@@ -343,7 +343,7 @@ class Engine:
         if dev.streamable:
             if cfg.sync_enabled and self.follows_sync(dev):
                 info = EFFECTS_BY_ID.get(cfg.sync.effect)
-                if info and info.native:
+                if info and info.native and dev.native_sync_effects:
                     # e.g. rainbow wave: every device's firmware draws its own, along its
                     # real LED layout; LED Sync just picks it and sets speed/brightness.
                     hw = self._closest_hw(dev, cfg.sync)
@@ -566,6 +566,8 @@ class Engine:
                     # The HID++ driver reads the product name from the device itself (the
                     # legacy driver uses a fixed model name: a G102 shows up as "G203").
                     best.name = d.ctrl.name
+                    # Its built-in effects work (the legacy driver's don't animate).
+                    best.set_hw_twin(d)
         return keep
 
     def _restore_onboard(self, dev: Device):

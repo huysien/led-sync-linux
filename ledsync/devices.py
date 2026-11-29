@@ -13,7 +13,7 @@ import logging
 import os
 from dataclasses import dataclass
 
-from . import gpu_i2c, keychron
+from . import gpu_i2c, keychron, logitech
 from .effects import hex_to_rgb
 from .sdk import (COLOR_MODE_PER_LED, COLOR_MODE_SPECIFIC, MODE_FLAG_AUTOMATIC_SAVE,
                   Controller, OpenRGBClient)
@@ -40,8 +40,8 @@ CLOSEST = {
     'flashing': ['flashing', 'flash', 'breathing'],
     'spectrum_cycle': ['spectrum cycle', 'color cycle', 'cycle', 'rainbow'],
     'color_shift': ['color shift', 'spectrum cycle', 'color cycle', 'cycle'],
-    'rainbow_wave': ['rainbow wave', 'horizontal gradient / rainbow wave', 'wave',
-                     'rainbow', 'spectrum cycle', 'color cycle'],
+    'rainbow_wave': ['rainbow wave', 'horizontal gradient / rainbow wave', 'color wave',
+                     'wave', 'rainbow', 'spectrum cycle', 'color cycle'],
     'off': ['off'],
 }
 
@@ -67,6 +67,11 @@ class Device:
     led_count: int
     location: str = ''
     streamable: bool = True
+    # For 'native' Sync effects (rainbow wave), use the device's built-in version. Mice
+    # stream instead: they have a handful of LEDs (a wave there is just a color cycle),
+    # and OpenRGB's legacy Logitech driver claims software control at startup, after
+    # which the mouse's built-in effects no longer animate (seen on the G102).
+    native_sync_effects: bool = True
 
     # --- built-in effects ---------------------------------------------------
     def hardware_effects(self) -> list[HwEffect]:
@@ -121,6 +126,19 @@ class OpenRGBDevice(Device):
         # Streaming into a mode that auto-saves would rewrite flash on every frame.
         self.streamable = (self.direct_idx is not None and
                            not ctrl.modes[self.direct_idx].flags & MODE_FLAG_AUTOMATIC_SAVE)
+        self.native_sync_effects = self.kind != 'mouse'
+        # Another OpenRGB driver for the same physical device whose built-in effects work
+        # when this one's don't (set by the engine's dedupe; see hw_twin docs below).
+        self.hw_twin: 'OpenRGBDevice | None' = None
+
+    # A G102 is exposed by OpenRGB twice. LED Sync streams through the legacy driver (it
+    # keeps the mouse in onboard mode, so the DPI button works) but that driver claims
+    # software control, which stops the mouse's built-in effects from animating. The
+    # HID++ driver's built-in effects do work and don't leave onboard mode, so built-in
+    # effects go through the twin.
+    def set_hw_twin(self, twin: 'OpenRGBDevice'):
+        self.hw_twin = twin
+        self.native_sync_effects = True
 
     @property
     def index(self) -> int:
@@ -133,6 +151,8 @@ class OpenRGBDevice(Device):
         return out if len(out) == self.led_count else list(range(max(1, self.led_count)))
 
     def hardware_effects(self) -> list[HwEffect]:
+        if self.hw_twin is not None:
+            return self.hw_twin.hardware_effects()
         out = []
         for i, m in enumerate(self.ctrl.modes):
             if i == self.direct_idx:
@@ -144,6 +164,11 @@ class OpenRGBDevice(Device):
         return out
 
     def apply_hardware_effect(self, effect_id, color, speed, brightness):
+        if self.hw_twin is not None:
+            self.hw_twin.apply_hardware_effect(effect_id, color, speed, brightness)
+            if logitech.ensure_onboard_mode(self.hw_twin.location):
+                log.info('%s: back to onboard mode after a built-in effect', self.name)
+            return
         idx = next((i for i, m in enumerate(self.ctrl.modes) if m.name == effect_id), None)
         if idx is None:
             raise ValueError(f'{self.name}: no mode {effect_id!r}')
