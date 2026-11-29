@@ -24,7 +24,8 @@ API_LATEST = f'https://api.github.com/repos/{GITHUB_REPO}/releases/latest'
 USER_AGENT = f'led-sync/{VERSION} (update check)'
 TIMEOUT = 15
 DEB_INSTALL_DIR = '/usr/lib/led-sync'
-DEB_ASSET = re.compile(r'led-sync_[\w.+~-]+_all\.deb')
+# 1.2.0+ bundle OpenRGB and are amd64; earlier releases were 'all'.
+DEB_ASSET = re.compile(r'led-sync_[\w.+~-]+_(amd64|all)\.deb')
 ALLOWED_DOWNLOAD_HOSTS = ('https://github.com/', 'https://objects.githubusercontent.com/',
                           'https://release-assets.githubusercontent.com/')
 

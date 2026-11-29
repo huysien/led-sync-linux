@@ -37,6 +37,10 @@ from .sdk import OpenRGBClient, SDKError
 
 log = logging.getLogger(__name__)
 
+# LED count given to resizable zones (ARGB headers) left at 0: enough for ~5 daisy-chained
+# fans; LEDs that don't exist are ignored.
+DEFAULT_ZONE_LEDS = 120
+
 STREAM_SYNC = 'sync'
 STREAM_OWN = 'own'
 HARDWARE = 'hardware'
@@ -472,12 +476,19 @@ class Engine:
 
     def _apply_zone_sizes(self, ctrls) -> bool:
         """Resize OpenRGB zones (e.g. ARGB headers) to the counts saved in LED Sync's config,
-        so they survive an OpenRGB reinstall. Returns True if anything changed."""
+        so they survive an OpenRGB reinstall. Returns True if anything changed.
+
+        Addressable headers can't report how many LEDs are attached (the IT5711 only stores
+        a length bucket the software sets), and OpenRGB starts them at 0, which leaves fans
+        dark. Extra LEDs are harmless, so a header still at 0 that the user never set gets
+        DEFAULT_ZONE_LEDS. An explicit 0 in the config is respected."""
         changed = False
         for c in ctrls:
             sizes = self.cfg.zone_sizes.get(c.key, {})
             for zi, z in enumerate(c.zones):
                 want = sizes.get(z.name)
+                if want is None and z.leds_count == 0 and z.leds_max > z.leds_min:
+                    want = min(DEFAULT_ZONE_LEDS, z.leds_max)
                 if want is not None and z.leds_min <= want <= z.leds_max and want != z.leds_count:
                     self.client.resize_zone(c.index, zi, want)
                     changed = True

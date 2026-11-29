@@ -26,7 +26,7 @@ from .config import MODE_HARDWARE, MODE_SOFTWARE, Config, HardwareParams  # noqa
 from .devices import TYPE_LABELS, Device, OpenRGBDevice  # noqa: E402
 from .effects import (EFFECTS, EFFECTS_BY_ID, EffectParams, render_spatial,  # noqa: E402
                       render_uniform)
-from .engine import STREAM_SYNC, Engine  # noqa: E402
+from .engine import DEFAULT_ZONE_LEDS, STREAM_SYNC, Engine  # noqa: E402
 from .tray import TrayIcon  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -337,9 +337,10 @@ class DevicePage(Adw.PreferencesPage):
             return
         group = Adw.PreferencesGroup(
             title=_('LED count'),
-            description=_('Set each header to at least the number of LEDs connected to it '
-                          '(all fans in a chain together). Extra LEDs are ignored; too few '
-                          'leave part of the lights unchanged.'))
+            description=_('Headers can’t report how many LEDs are attached, so LED Sync starts '
+                          'empty ones at {n}. Raise it if a long chain is only partly lit; '
+                          'extra LEDs are ignored. Set 0 for a header with nothing on it.'
+                          ).format(n=DEFAULT_ZONE_LEDS))
         self.add(group)
         self._zone_src = {}
         for _i, z in zones:

@@ -2,14 +2,17 @@
 # Copyright (C) 2026 Huy Pham
 """Find, install and start the OpenRGB server.
 
-Lookup order: a command set in the config, the copy LED Sync installed itself
+Lookup order: a command set in the config, the OpenRGB bundled in the .deb
+(/usr/lib/led-sync/openrgb), the copy the setup assistant installed
 (~/.local/share/led-sync/openrgb), an `openrgb` on PATH (distro package), the Flatpak,
 and finally any OpenRGB AppImage in ~/Applications.
 
-The managed install downloads the official OpenRGB AppImage (pinned version and
-SHA-256), and extracts it instead of mounting it, so libfuse2 is not needed. The only
-step that needs root is copying the udev rules OpenRGB generates and loading i2c-dev,
-done by setup_root.sh through pkexec.
+The .deb ships OpenRGB unpacked with its udev rules, so packaged installs need nothing
+else. For source installs, the setup assistant downloads the same pinned AppImage
+(from this project's GitHub release first, Codeberg as a fallback; the SHA-256 is
+checked either way) and unpacks it, so libfuse2 is not needed. The only step that needs
+root is copying the udev rules OpenRGB generates and loading i2c-dev (setup_root.sh,
+through pkexec).
 """
 from __future__ import annotations
 
@@ -20,19 +23,29 @@ import shutil
 import subprocess
 import urllib.request
 
+from . import VERSION
 from .i18n import _
 
+# Pinned OpenRGB (build-deb.sh reads these lines too; keep the simple `NAME = '...'` form).
 OPENRGB_VERSION = '1.1'
+OPENRGB_TAG = 'release_1.1'
 APPIMAGE_NAME = 'OpenRGB_1.1_x86_64_8e16de2.AppImage'
-APPIMAGE_URL = ('https://codeberg.org/OpenRGB/OpenRGB/releases/download/release_1.1/'
-                + APPIMAGE_NAME)
+APPIMAGE_URLS = [
+    # Mirror attached to this project's releases, so a change upstream can't break setup.
+    f'https://github.com/huysien/led-sync-linux/releases/download/v{VERSION}/{APPIMAGE_NAME}',
+    f'https://codeberg.org/OpenRGB/OpenRGB/releases/download/{OPENRGB_TAG}/{APPIMAGE_NAME}',
+]
 APPIMAGE_SHA256 = 'd556c2273b0ef863dbee7ffdb438304b382add5d685c93c60758b42de3b0268d'
 APPIMAGE_SIZE = 37528768
 
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'),
                         'led-sync', 'openrgb')
 EXTRACTED_APPRUN = os.path.join(DATA_DIR, 'squashfs-root', 'AppRun')
-UDEV_RULES = ('/etc/udev/rules.d/60-openrgb.rules', '/usr/lib/udev/rules.d/60-openrgb.rules',
+# Shipped by the .deb next to the ledsync package: /usr/lib/led-sync/openrgb/AppRun
+BUNDLED_APPRUN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              'openrgb', 'AppRun')
+UDEV_RULES = ('/usr/lib/udev/rules.d/60-led-sync-openrgb.rules',
+              '/etc/udev/rules.d/60-openrgb.rules', '/usr/lib/udev/rules.d/60-openrgb.rules',
               '/lib/udev/rules.d/60-openrgb.rules')
 SETUP_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'setup_root.sh')
 SERVER_ARGS = ['--server', '--noautoconnect']
@@ -49,6 +62,9 @@ def find_openrgb(configured: str = '') -> tuple[list[str], dict, str] | None:
         if os.path.exists(path):
             env = {'APPIMAGE_EXTRACT_AND_RUN': '1'} if path.lower().endswith('.appimage') else {}
             return [path], env, path
+    if os.access(BUNDLED_APPRUN, os.X_OK):
+        return [BUNDLED_APPRUN], {}, _('OpenRGB {version} bundled with LED Sync').format(
+            version=OPENRGB_VERSION)
     if os.access(EXTRACTED_APPRUN, os.X_OK):
         return [EXTRACTED_APPRUN], {}, _('OpenRGB {version} installed by LED Sync').format(
             version=OPENRGB_VERSION)
@@ -92,33 +108,40 @@ def missing_requirements() -> list[str]:
 
 
 def download_appimage(progress=None) -> str:
-    """Download the pinned AppImage into DATA_DIR and verify it. Returns its path."""
+    """Download the pinned AppImage into DATA_DIR and verify it. Returns its path.
+    Tries each mirror in APPIMAGE_URLS; the checksum is the same for all of them."""
     os.makedirs(DATA_DIR, exist_ok=True)
     path = os.path.join(DATA_DIR, APPIMAGE_NAME)
     tmp = path + '.part'
-    sha = hashlib.sha256()
-    done = 0
-    req = urllib.request.Request(APPIMAGE_URL, headers={'User-Agent': 'led-sync (OpenRGB setup)'})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp, open(tmp, 'wb') as f:
-            while chunk := resp.read(1 << 16):
-                sha.update(chunk)
-                f.write(chunk)
-                done += len(chunk)
-                if progress:
-                    progress(done / APPIMAGE_SIZE)
-    except OSError as e:
+    errors = []
+    for url in APPIMAGE_URLS:
+        sha = hashlib.sha256()
+        done = 0
+        req = urllib.request.Request(url, headers={'User-Agent': 'led-sync (OpenRGB setup)'})
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise SetupError(_('Download failed: {reason}').format(reason=getattr(e, 'reason', e))) from e
-    if sha.hexdigest() != APPIMAGE_SHA256:
+            with urllib.request.urlopen(req, timeout=30) as resp, open(tmp, 'wb') as f:
+                while chunk := resp.read(1 << 16):
+                    sha.update(chunk)
+                    f.write(chunk)
+                    done += len(chunk)
+                    if progress:
+                        progress(done / APPIMAGE_SIZE)
+        except OSError as e:
+            errors.append(f'{url.split("/")[2]}: {getattr(e, "reason", e)}')
+            continue
+        if sha.hexdigest() != APPIMAGE_SHA256:
+            errors.append(f'{url.split("/")[2]}: checksum mismatch')
+            continue
+        os.replace(tmp, path)
+        os.chmod(path, 0o755)
+        return path
+    try:
         os.unlink(tmp)
+    except OSError:
+        pass
+    if all('checksum' in e for e in errors):
         raise SetupError(_('The downloaded OpenRGB does not match the expected checksum.'))
-    os.replace(tmp, path)
-    os.chmod(path, 0o755)
-    return path
+    raise SetupError(_('Download failed: {reason}').format(reason='; '.join(errors)))
 
 
 def extract_appimage(appimage: str) -> str:

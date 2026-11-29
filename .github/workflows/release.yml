@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds the .deb and publishes a GitHub Release when a version tag is pushed:
-#   git tag v1.0.0 && git push origin v1.0.0
+# Builds the .deb (with OpenRGB bundled) and publishes a GitHub Release when a version
+# tag is pushed:   git tag v1.2.0 && git push origin v1.2.0
+# Besides the .deb, the release carries the pinned OpenRGB AppImage (a mirror the setup
+# assistant downloads from first) and OpenRGB's source code (GPL-2.0 corresponding
+# source for the copy bundled in the .deb).
 name: Release
 
 on:
@@ -25,15 +28,31 @@ jobs:
           fi
 
       - name: Check Python syntax
-        run: python3 -m py_compile ledsync/*.py tools/*.py
+        run: python3 -m py_compile ledsync/*.py ledsync/locales/*.py tools/*.py
 
       - name: Check translations
         run: python3 tools/check_translations.py
 
-      - name: Build .deb
+      - name: Build .deb (downloads and verifies the pinned OpenRGB)
         run: ./build-deb.sh
+
+      - name: Check the package
+        run: |
+          deb=$(ls dist/*.deb)
+          dpkg-deb -c "$deb" | grep -q './usr/lib/led-sync/openrgb/AppRun$'
+          dpkg-deb -c "$deb" | grep -q './usr/lib/udev/rules.d/60-led-sync-openrgb.rules$'
+          dpkg-deb -c "$deb" | grep -q './usr/lib/led-sync/ledsync/locales/vi.py$'
+          dpkg-deb -c "$deb" | grep -q './usr/lib/led-sync/ledsync/setup_root.sh$'
+
+      - name: Collect OpenRGB mirror and source
+        run: |
+          pin() { sed -n "s/^$1 = '\(.*\)'$/\1/p" ledsync/openrgb_runtime.py; }
+          cp "build/cache/$(pin APPIMAGE_NAME)" dist/
+          curl -fL --retry 3 -o "dist/OpenRGB-$(pin OPENRGB_VERSION)-source.tar.gz" \
+            "https://codeberg.org/OpenRGB/OpenRGB/archive/$(pin OPENRGB_TAG).tar.gz"
+          ls -la dist
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --title "LED Sync $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "LED Sync $GITHUB_REF_NAME" --generate-notes

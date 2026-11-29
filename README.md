@@ -1,6 +1,6 @@
 # LED Sync
 
-Synchronized RGB lighting for Linux, in the spirit of the "Sync" mode in vendor tools such as Gigabyte Control Center: set **one** effect in one place, and every checked device follows it, frame by frame. Devices that aren't synced keep their own effect. LED Sync runs on top of the [OpenRGB](https://openrgb.org) SDK server and adds native drivers for hardware OpenRGB 1.1 cannot drive.
+Synchronized RGB lighting for Linux, in the spirit of the "Sync" mode in vendor tools such as Gigabyte Control Center: set **one** effect in one place, and every checked device follows it, frame by frame. Devices that aren't synced keep their own effect. LED Sync uses [OpenRGB](https://openrgb.org) for device support (the package bundles it, nothing else to install) and adds native drivers for hardware OpenRGB 1.1 cannot drive.
 
 > **Unofficial project.** It is not affiliated with, endorsed by, or supported by Gigabyte, Keychron, Logitech or the OpenRGB project. See [Disclaimer](#disclaimer).
 
@@ -20,7 +20,8 @@ LED Sync **computes the colors itself and streams them** to every device. All de
 - **Window** (GTK4 / libadwaita) with live previews, and a **top-bar icon** (StatusNotifierItem) to toggle Sync, restart effects or quit.
 - **English and Vietnamese** user interface, following the system language or chosen in **☰ → Language**. The change applies immediately, tray menu included.
 - **Check for Updates** from the app menu: downloads the new `.deb` from GitHub Releases, verifies it, and installs it.
-- **OpenRGB setup built in**: finds an installed OpenRGB (distro package, Flatpak or AppImage) and starts its server. If there is none, **Set Up…** downloads the official OpenRGB 1.1 (checksum-verified, no `libfuse2` needed) and installs its device access rules with one password prompt.
+- **OpenRGB included**: the `.deb` bundles OpenRGB 1.1 with its device access rules, and LED Sync starts its server by itself. Install the package and it works; OpenRGB is updated together with LED Sync.
+- **Source installs**: finds an installed OpenRGB (distro package, Flatpak or AppImage). If there is none, **Set Up…** downloads the same pinned OpenRGB (checksum-verified, no `libfuse2` needed) and installs its device access rules with one password prompt.
 - **Works without OpenRGB** for natively driven devices (the GPU and the Keychron K6), and keeps them running if OpenRGB stops.
 - **Hotplug**: picks up devices OpenRGB detects later, and notices when the Keychron K6 is plugged back in.
 - **LED counts for ARGB headers** are set in the app and stored in LED Sync's config, so they survive an OpenRGB reinstall.
@@ -34,7 +35,7 @@ Any device OpenRGB supports and that has a *Direct* mode can follow Sync. Device
 
 | Device | Driver | Follow Sync | Notes |
 |---|---|---|---|
-| Gigabyte B850M AORUS ELITE WIFI6E (ITE IT5711, `048d:5711`) | OpenRGB | Yes | Set the ARGB header LED counts (see [Troubleshooting](#troubleshooting)) |
+| Gigabyte B850M AORUS ELITE WIFI6E (ITE IT5711, `048d:5711`) | OpenRGB | Yes | ARGB headers start at 120 LEDs; adjustable on the device page |
 | ENE DRAM (RGB RAM) | OpenRGB | Yes | Needs `acpi_enforce_resources=lax` on this AMD board |
 | Logitech G102 LIGHTSYNC | OpenRGB | Yes | OpenRGB lists it twice (also as G203); LED Sync uses one |
 | Gigabyte Radeon RX 9070 XT GAMING OC (PCI subsystem `1458:2424`) | **Native**, I2C `0x75` | Yes | See [GPU notes](#gpu-rx-9070-xt-gaming-oc) |
@@ -44,36 +45,43 @@ Tried it with other hardware? Please report the result in an [issue](https://git
 
 ## Installation
 
-### Requirements
+### Option 1: Debian / Ubuntu package (recommended, amd64)
 
-- **OpenRGB**. Nothing to do up front: if no OpenRGB server is running, LED Sync looks for an installed OpenRGB (in this order: `openrgb_command` from the config, the copy LED Sync installed, `openrgb` on `PATH`, the Flatpak `org.openrgb.OpenRGB`, any `*OpenRGB*.AppImage` under `~/Applications`) and starts it with `--server --noautoconnect`. If it finds none, or OpenRGB's udev rules are missing, the window shows a banner with **Set Up…**:
-  - it downloads [OpenRGB 1.1](https://openrgb.org/releases.html) (36 MB) from codeberg.org, checks it against a pinned SHA-256, and unpacks it to `~/.local/share/led-sync/openrgb/` (unpacked instead of mounted, so `libfuse2` is not needed);
-  - it asks for your password once to install the udev rules OpenRGB generates (`/etc/udev/rules.d/60-openrgb.rules`) and load `i2c-dev` ([`ledsync/setup_root.sh`](ledsync/setup_root.sh)).
+Download the `.deb` from [Releases](https://github.com/huysien/led-sync-linux/releases) and install it:
 
-  Distribution packages also work (`sudo apt install openrgb`), but Ubuntu's is OpenRGB 0.9 and may not support newer hardware such as the ITE IT5711 motherboard controller.
-- Python ≥ 3.10, `python3-gi`, `gir1.2-gtk-4.0` (≥ 4.14) and `gir1.2-adw-1` (≥ 1.5). All of these are preinstalled on Ubuntu 24.04 and later.
-- For the top-bar icon: GNOME's **Ubuntu AppIndicators** extension (`ubuntu-appindicators@ubuntu.com`), or any desktop with a StatusNotifierItem host, such as KDE Plasma.
+```sh
+sudo apt install ./led-sync_*_amd64.deb
+```
 
-### Option 1: Debian / Ubuntu package (recommended)
+That is all. The package:
+- bundles **OpenRGB 1.1** (unpacked in `/usr/lib/led-sync/openrgb`, so `libfuse2` is not needed) and starts its server automatically;
+- installs OpenRGB's device access rules (`/usr/lib/udev/rules.d/60-led-sync-openrgb.rules`) and loads `i2c-dev`;
+- adds **LED Sync** to the application menu and starts it hidden in the top bar at every login.
 
-Download the `.deb` from [Releases](https://github.com/huysien/led-sync-linux/releases), or build it yourself:
+It needs Python ≥ 3.10, `python3-gi`, `gir1.2-gtk-4.0` (≥ 4.14) and `gir1.2-adw-1` (≥ 1.5), all preinstalled on Ubuntu 24.04 and later; apt installs anything missing. For the top-bar icon GNOME needs the **Ubuntu AppIndicators** extension (`ubuntu-appindicators@ubuntu.com`, on by default on Ubuntu); KDE Plasma works as is.
+
+To build the package yourself (it downloads and verifies the pinned OpenRGB AppImage):
 
 ```sh
 git clone https://github.com/huysien/led-sync-linux.git
 cd led-sync-linux
 ./build-deb.sh
-sudo apt install ./dist/led-sync_*_all.deb
+sudo apt install ./dist/led-sync_*_amd64.deb
 ```
 
-The package adds **LED Sync** to the application menu and starts it hidden in the top bar at every login.
-
-### Option 2: per-user install without a package
+### Option 2: per-user install from source
 
 ```sh
 ./install.sh
 ```
 
 This links `~/.local/bin/led-sync` to the checkout and adds the menu entry and autostart for your user. Do not combine it with the `.deb`: the script refuses to run if the package is installed.
+
+Source installs don't include OpenRGB. LED Sync looks for one (in this order: `openrgb_command` from the config, the copy its setup installed, `openrgb` on `PATH`, the Flatpak `org.openrgb.OpenRGB`, any `*OpenRGB*.AppImage` under `~/Applications`) and starts it with `--server --noautoconnect`. If it finds none, or OpenRGB's udev rules are missing, the window shows a banner with **Set Up…**, which:
+- downloads the same pinned OpenRGB 1.1 AppImage (36 MB) from this project's release, or from codeberg.org if that fails, checks its SHA-256 and unpacks it to `~/.local/share/led-sync/openrgb/`;
+- asks for your password once to install the udev rules OpenRGB generates (`/etc/udev/rules.d/60-openrgb.rules`) and load `i2c-dev` ([`ledsync/setup_root.sh`](ledsync/setup_root.sh)).
+
+Distribution packages also work (`sudo apt install openrgb`), but Ubuntu's is OpenRGB 0.9 and may not support newer hardware such as the ITE IT5711 motherboard controller.
 
 ## Usage
 
@@ -210,7 +218,9 @@ To add a language:
 1. Bump `VERSION` in `ledsync/__init__.py` and commit.
 2. Tag and push: `git tag v1.2.3 && git push origin main v1.2.3`.
 
-The [Release workflow](.github/workflows/release.yml) checks that the tag matches `VERSION`, builds the `.deb`, and publishes a GitHub Release with the package attached and generated notes. Installed copies then see it under **Check for Updates…**.
+The [Release workflow](.github/workflows/release.yml) checks that the tag matches `VERSION`, checks syntax and translations, builds the `.deb` (downloading and verifying the pinned OpenRGB), and publishes a GitHub Release with generated notes and three files: the `.deb`, the OpenRGB AppImage (mirror for the setup assistant) and OpenRGB's source code. Installed copies then see it under **Check for Updates…**.
+
+To move to a newer OpenRGB, update `OPENRGB_VERSION`, `OPENRGB_TAG`, `APPIMAGE_NAME`, `APPIMAGE_SHA256` and `APPIMAGE_SIZE` in [`ledsync/openrgb_runtime.py`](ledsync/openrgb_runtime.py), test, and release a new LED Sync version.
 
 ## Disclaimer
 
@@ -224,3 +234,7 @@ The [Release workflow](.github/workflows/release.yml) checks that the tag matche
 Copyright © 2026 Huy Pham
 
 This program is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License** as published by the Free Software Foundation, either **version 3** of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+**A free, non-commercial project.** LED Sync is a hobby project with no paid version, and it is meant to stay free for everyone. The GPL keeps it that way: anyone who distributes LED Sync, modified or not, must do so under the GPL-3.0 with the complete source code, so nobody can turn it into a closed, proprietary product. (The GPL itself does not forbid charging for copies, but whoever receives a copy is free to share it at no cost.)
+
+**Bundled OpenRGB.** The `.deb` also contains [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB), a separate program that LED Sync starts and talks to over a local socket. It is distributed unmodified under its own license, **GPL-2.0** (parts are GPL-2.0-or-later), together with the libraries the official OpenRGB AppImage ships (Qt, hidapi, libusb and others), each under its own license. The corresponding OpenRGB source code is attached to every release. LED Sync's own drivers for the RX 9070 XT GAMING OC and the Keychron K6 are based on OpenRGB source files licensed GPL-2.0-or-later, which may be used under the GPL-3.0.

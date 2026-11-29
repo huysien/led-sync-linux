@@ -171,6 +171,7 @@ TRANSLATIONS = {
         'module i2c-dev; bạn sẽ được hỏi mật khẩu.',
     'OpenRGB is installed and set up. Starting it…': 'OpenRGB đã được cài và thiết lập. Đang khởi động…',
     'OpenRGB {version} installed by LED Sync': 'OpenRGB {version} do LED Sync cài',
+    'OpenRGB {version} bundled with LED Sync': 'OpenRGB {version} đi kèm LED Sync',
     'OpenRGB udev rules (device access without root)':
         'quy tắc udev của OpenRGB (truy cập thiết bị không cần root)',
     'the i2c-dev kernel module (RAM, motherboard and GPU over I2C)':
@@ -190,7 +191,8 @@ TRANSLATIONS = {
 
     # --- LED count
     'LED count': 'Số LED',
-    'Set each header to at least the number of LEDs connected to it (all fans in a chain together). Extra LEDs are ignored; too few leave part of the lights unchanged.':
-        'Đặt mỗi cổng ít nhất bằng số LED đang cắm vào nó (cộng tất cả quạt nối tiếp). LED dư '
-        'sẽ được bỏ qua; đặt thiếu thì một phần đèn sẽ không đổi màu.',
+    'Headers can’t report how many LEDs are attached, so LED Sync starts empty ones at {n}. Raise it if a long chain is only partly lit; extra LEDs are ignored. Set 0 for a header with nothing on it.':
+        'Cổng ARGB không báo được số LED đang cắm, nên LED Sync tự đặt {n} cho cổng đang để trống. '
+        'Tăng lên nếu một dãy quạt dài chỉ sáng một phần; LED dư sẽ được bỏ qua. Đặt 0 cho cổng '
+        'không cắm gì.',
 }
