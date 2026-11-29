@@ -298,7 +298,9 @@ class KeychronDevice(Device):
         path = keychron.find_hidraw()          # hidraw number changes on replug
         if not path:
             raise OSError('Keychron K6 not connected')
-        period = round(keychron.MAX_LEVEL * (1 - _frac(speed)))       # 15 = slowest
+        # 0 = slowest, 15 = fastest on the K6 (verified on the device; the old Sonix spec
+        # says 0x0F is the longest cycle, which is the opposite).
+        period = round(keychron.MAX_LEVEL * _frac(speed))
         bright = round(keychron.MAX_LEVEL * brightness / 100)
         # Effects without a user color draw in rainbow colors only with the 'random' flag
         # set; without it the K6 runs them in a single color (a red wave looks like flashing).

@@ -154,7 +154,9 @@ class KeychronK6:
 
     def set_effect(self, effect: str, rgb=(255, 0, 0), brightness: int = MAX_LEVEL,
                    period: int = 8, direction: int = 0, random_color: bool = False):
-        """period: 0 (fastest) .. 15 (slowest), per the vendor spec ("0x0F longest cycle")."""
+        """period: effect speed, 0 (slowest) .. 15 (fastest), as verified on a K6 (the old
+        Sonix spec calls this byte 'periodic control, 0x0F longest cycle', which is wrong
+        here)."""
         value = EFFECTS[effect]
         r, g, b = rgb
         brightness = max(0, min(MAX_LEVEL, brightness))
