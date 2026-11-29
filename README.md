@@ -220,7 +220,7 @@ To add a language:
 
 The [Release workflow](.github/workflows/release.yml) checks that the tag matches `VERSION`, checks syntax and translations, builds the `.deb` (downloading and verifying the pinned OpenRGB), and publishes a GitHub Release with generated notes and three files: the `.deb`, the OpenRGB AppImage (mirror for the setup assistant) and OpenRGB's source code. Installed copies then see it under **Check for Updates…**.
 
-To move to a newer OpenRGB, update `OPENRGB_VERSION`, `OPENRGB_TAG`, `APPIMAGE_NAME`, `APPIMAGE_SHA256` and `APPIMAGE_SIZE` in [`ledsync/openrgb_runtime.py`](ledsync/openrgb_runtime.py), test, and release a new LED Sync version.
+To move to a newer OpenRGB, update `OPENRGB_VERSION`, `OPENRGB_TAG`, `APPIMAGE_NAME`, `APPIMAGE_SHA256` and `APPIMAGE_SIZE` in [`ledsync/openrgb_runtime.py`](ledsync/openrgb_runtime.py), regenerate [`packaging/60-led-sync-openrgb.rules`](packaging/60-led-sync-openrgb.rules) with the new OpenRGB (`AppRun --generate-udev-rules <file>`, keeping the header comment with the new version), test, and release a new LED Sync version.
 
 ## Disclaimer
 
