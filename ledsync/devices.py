@@ -37,7 +37,9 @@ SUPPORTED_GPUS = {
 CLOSEST = {
     'static': ['static'],
     'breathing': ['breathing'],
-    'flashing': ['flashing', 'flash', 'breathing'],
+    # No blink built in (e.g. Keychron K6): a steady color in the Sync color beats a
+    # breathing pulse that runs out of step with the flashing devices.
+    'flashing': ['flashing', 'flash', 'static'],
     'spectrum_cycle': ['spectrum cycle', 'color cycle', 'cycle', 'rainbow'],
     'color_shift': ['color shift', 'spectrum cycle', 'color cycle', 'cycle'],
     'rainbow_wave': ['rainbow wave', 'horizontal gradient / rainbow wave', 'color wave',
