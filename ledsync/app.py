@@ -335,6 +335,7 @@ class DevicePage(Adw.PreferencesPage):
             self.add(self.hw_editor)
             self.add(self.sw_editor)
             self._update_kind()
+            self.own_widgets = [own, self.hw_editor, self.sw_editor]
         else:
             self.mimic_row = Adw.SwitchRow(
                 title=_('Mimic Sync'),
@@ -343,10 +344,19 @@ class DevicePage(Adw.PreferencesPage):
             self.mimic_row.set_active(s.mimic_sync)
             self.mimic_row.connect('notify::active', self._on_mimic)
             head.add(self.mimic_row)
-            self.add(HardwareEffectEditor(
+            hw = HardwareEffectEditor(
                 dev, s.hardware, win.save_later, title=_('Own effect'),
                 description=_("This device can't take streamed colors. Every effect change is saved "
-                              'to its flash memory (written once you stop adjusting for 1 second)')))
+                              'to its flash memory (written once you stop adjusting for 1 second)'))
+            self.add(hw)
+            self.own_widgets = [hw]
+        # Shown while the own effect is overridden by Sync, so its controls don't look live.
+        self.overridden = Adw.ActionRow(
+            title=_('Own effect is not in use'),
+            subtitle='')
+        self.overridden.add_prefix(Gtk.Image(icon_name='dialog-information-symbolic'))
+        head.add(self.overridden)
+        self.refresh()
 
     def _add_zone_sizes(self, win, dev):
         if not isinstance(dev, OpenRGBDevice):
@@ -397,6 +407,23 @@ class DevicePage(Adw.PreferencesPage):
 
     def refresh(self):
         self.status_row.set_subtitle(self.win.engine.describe(self.dev) or '—')
+        cfg, eng, dev = self.win.cfg, self.win.engine, self.dev
+        if not hasattr(self, 'overridden'):
+            return
+        if not cfg.sync_enabled:
+            synced = False
+        elif dev.streamable:
+            synced = eng.follows_sync(dev)
+        else:
+            synced = cfg.device(dev.key).mimic_sync
+        for w in self.own_widgets:
+            w.set_sensitive(not synced)
+        self.overridden.set_visible(synced)
+        self.overridden.set_subtitle(
+            _('This device follows Sync, so change speed, color and brightness on the Sync '
+              'page. Turn off “Follow Sync” to use the effect below.') if dev.streamable else
+            _('This device mimics Sync, so change speed, color and brightness on the Sync '
+              'page. Turn off “Mimic Sync” to use the effect below.'))
 
 
 class MainWindow(Adw.ApplicationWindow):

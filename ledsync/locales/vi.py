@@ -77,6 +77,13 @@ TRANSLATIONS = {
     'Built-in device effect (no CPU cost)': 'Hiệu ứng có sẵn trên thiết bị (không tốn CPU)',
     'Software effect (rendered by LED Sync)': 'Hiệu ứng phần mềm (LED Sync tự tính màu)',
     'Mimic Sync': 'Bắt chước Đồng bộ',
+    'Own effect is not in use': 'Hiệu ứng riêng đang không được dùng',
+    'This device follows Sync, so change speed, color and brightness on the Sync page. Turn off “Follow Sync” to use the effect below.':
+        'Thiết bị này đang theo Đồng bộ, nên hãy chỉnh tốc độ, màu và độ sáng ở trang Đồng bộ. '
+        'Tắt “Theo Đồng bộ” để dùng hiệu ứng bên dưới.',
+    'This device mimics Sync, so change speed, color and brightness on the Sync page. Turn off “Mimic Sync” to use the effect below.':
+        'Thiết bị này đang bắt chước Đồng bộ, nên hãy chỉnh tốc độ, màu và độ sáng ở trang Đồng '
+        'bộ. Tắt “Bắt chước Đồng bộ” để dùng hiệu ứng bên dưới.',
     'While Sync is on, switch to the built-in effect closest to the Sync effect. Matches type, color and speed, but not frame by frame':
         'Khi Đồng bộ bật, chuyển sang hiệu ứng có sẵn giống hiệu ứng Đồng bộ nhất. '
         'Khớp kiểu, màu và tốc độ, nhưng không khớp từng khung hình',
