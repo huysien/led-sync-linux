@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 from .effects import EffectParams
 
@@ -14,6 +14,13 @@ CONFIG_DIR = os.path.join(os.environ.get('XDG_CONFIG_HOME', os.path.expanduser('
                           'led-sync')
 CONFIG_PATH = os.path.join(CONFIG_DIR, 'config.json')
 _save_lock = threading.Lock()
+
+
+def _from_dict(cls, d: dict):
+    """Build a settings dataclass from saved data, ignoring keys this version doesn't know
+    (a config written by a newer LED Sync must not stop an older one from starting)."""
+    known = {f.name for f in fields(cls)}
+    return cls(**{**asdict(cls()), **{k: v for k, v in d.items() if k in known}})
 
 # DeviceSetting.mode values
 MODE_HARDWARE = 'hardware'   # the device's own built-in effect (no CPU cost)
@@ -47,9 +54,9 @@ class DeviceSetting:
         if d.get('mode') in (MODE_HARDWARE, MODE_SOFTWARE):
             s.mode = d['mode']
         if isinstance(d.get('software'), dict):
-            s.software = EffectParams(**{**asdict(EffectParams()), **d['software']})
+            s.software = _from_dict(EffectParams, d['software'])
         if isinstance(d.get('hardware'), dict):
-            s.hardware = HardwareParams(**{**asdict(HardwareParams()), **d['hardware']})
+            s.hardware = _from_dict(HardwareParams, d['hardware'])
         if 'mimic_sync' in d:
             s.mimic_sync = bool(d['mimic_sync'])
         return s
@@ -104,7 +111,7 @@ class Config:
             raw['openrgb_command'] = old
         for k, v in raw.items():
             if k == 'sync' and isinstance(v, dict):
-                cfg.sync = EffectParams(**{**asdict(EffectParams()), **v})
+                cfg.sync = _from_dict(EffectParams, v)
             elif k == 'devices' and isinstance(v, dict):
                 for key, dv in v.items():
                     if isinstance(dv, bool):
