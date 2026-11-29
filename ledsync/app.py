@@ -674,7 +674,7 @@ class LedSyncApp(Adw.Application):
             dlg.connect('response', lambda _d, rid: on_response(rid))
         dlg.present(self.window)
 
-    def _on_check_updates(self, *_):
+    def _on_check_updates(self, *_args):
         self.show_window()        # results are shown in the window (also from the tray)
         self.update_action.set_enabled(False)
         self._checking_toast = self.window.notify(_('Checking for updates…'), timeout=0)
@@ -859,7 +859,7 @@ class LedSyncApp(Adw.Application):
         if self.window:
             self.window.refresh_banner()
 
-    def _on_about(self, *_):
+    def _on_about(self, *_args):
         dlg = Adw.AboutDialog(
             application_name='LED Sync',
             application_icon='preferences-color',

@@ -5,6 +5,9 @@
 
 Reports, per language: strings missing a translation, translations no longer used,
 and translations whose {placeholders} differ from the English source.
+Also reports functions where `_` is a local name (a parameter such as `*_`, or an
+assignment such as `x, _ = ...`) while the function calls `_()`: there `_` is no longer
+the translation function and the call fails at runtime.
 Exit status 1 if anything is wrong. Usage: tools/check_translations.py
 """
 import ast
@@ -12,6 +15,7 @@ import glob
 import importlib
 import os
 import string
+import symtable
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -44,6 +48,27 @@ def source_strings() -> set[str]:
     return keys
 
 
+def shadowed_translation(root: str = ROOT) -> list[str]:
+    """Scopes that bind `_` locally and also call it (symtable = the compiler's own view)."""
+    problems = []
+
+    def walk(table, path):
+        if table.get_type() == 'function':
+            try:
+                sym = table.lookup('_')
+            except KeyError:
+                sym = None
+            if sym is not None and sym.is_local() and sym.is_referenced():
+                problems.append(f'{path}:{table.get_lineno()} {table.get_name()}()')
+        for child in table.get_children():
+            walk(child, path)
+
+    for path in sorted(glob.glob(os.path.join(root, 'ledsync', '*.py'))):
+        src = open(path).read()
+        walk(symtable.symtable(src, path, 'exec'), os.path.relpath(path, root))
+    return problems
+
+
 def fields(s: str) -> set[str]:
     return {f for _, f, _, _ in string.Formatter().parse(s) if f}
 
@@ -51,6 +76,9 @@ def fields(s: str) -> set[str]:
 def main() -> int:
     used = source_strings()
     bad = False
+    for p in shadowed_translation():
+        print(f'_ shadowed (translation call will fail): {p}')
+        bad = True
     for code in i18n.LANGUAGES:
         if code in ('auto', 'en'):
             continue
