@@ -548,6 +548,9 @@ class Engine:
             for d in group:
                 if d is not best and d.ctrl.description in self.INTRUSIVE_DRIVERS:
                     self._restore_onboard(d)
+                    # The HID++ driver reads the product name from the device itself (the
+                    # legacy driver uses a fixed model name: a G102 shows up as "G203").
+                    best.name = d.ctrl.name
         return keep
 
     def _restore_onboard(self, dev: Device):
