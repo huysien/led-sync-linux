@@ -322,9 +322,16 @@ class Engine:
         h = s.hardware
         return self._resolve_hw(dev, h.effect, h.color, h.speed, h.brightness)
 
+    # Built-in rainbow waves mostly ignore speed (tested: GPU Wave, ENE RAM Rainbow and the
+    # IT5711's Wave 1-4 run at their own pace), so the few devices that do honor it (mouse,
+    # Keychron) get a middle speed that roughly matches the rest; the UI hides the slider.
+    NATIVE_SPEED = 50
+
     def _closest_hw(self, dev: Device, p: EffectParams) -> tuple | None:
         eff = dev.closest_hardware_effect(p.effect)
-        return self._resolve_hw(dev, eff or '', (p.colors or ['#ffffff'])[0], p.speed,
+        info = EFFECTS_BY_ID.get(p.effect)
+        speed = self.NATIVE_SPEED if info and info.native else p.speed
+        return self._resolve_hw(dev, eff or '', (p.colors or ['#ffffff'])[0], speed,
                                 p.brightness)
 
     def _fallback_hw(self, dev: Device) -> tuple | None:

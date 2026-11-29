@@ -74,6 +74,7 @@ def scale_row(title, lo, hi, value, cb) -> Adw.ActionRow:
     scale.set_size_request(240, -1)
     scale.connect('value-changed', lambda s: cb(int(s.get_value())))
     row.add_suffix(scale)
+    row.scale = scale
     return row
 
 
@@ -94,6 +95,7 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
                  description=None, sync=False):
         super().__init__(title=_('Effect') if title is None else title, description=description)
         self.sync = sync
+        self._loading = False
         self.p = params
         self.engine = engine
         self.on_change = on_change
@@ -132,19 +134,42 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
         self.add(self.wave_row)
         self.native_row = Adw.ActionRow(
             title=_('Uses each device’s own built-in effect'),
-            subtitle=_('Every device draws this effect itself, along its real LED layout. '
-                       'Speed and brightness apply to all of them; the preview is only an '
-                       'approximation.'))
+            subtitle=_('Every device draws this effect itself, along its real LED layout, at '
+                       'its own speed (most devices don’t accept a speed for it). Brightness '
+                       'applies to all of them; the preview is only an approximation.'))
         self.native_row.add_prefix(Gtk.Image(icon_name='dialog-information-symbolic'))
         self.add(self.native_row)
-        self.add(scale_row(_('Brightness'), 0, 100, params.brightness, self._set('brightness')))
+        self.bright_row = scale_row(_('Brightness'), 0, 100, params.brightness,
+                                    self._set('brightness'))
+        self.add(self.bright_row)
         self._update_visibility()
 
     def _set(self, attr):
         def cb(v):
+            if self._loading:
+                return
             setattr(self.p, attr, v)
             self.on_change()
         return cb
+
+    def load(self, src: EffectParams):
+        """Show (and store) `src`'s values without treating it as a user edit."""
+        self._loading = True
+        try:
+            self.p.effect, self.p.colors = src.effect, list(src.colors)
+            self.p.speed, self.p.brightness, self.p.wave_size = src.speed, src.brightness, src.wave_size
+            ids = [e.id for e in EFFECTS]
+            if src.effect in ids:
+                self.effect_row.set_selected(ids.index(src.effect))
+            self.ncolors.set_value(max(2, min(MAX_COLORS, len(src.colors))))
+            for row, c in zip(self.color_rows, src.colors):
+                row.button.set_rgba(_rgba(c))
+            self.speed_row.scale.set_value(src.speed)
+            self.bright_row.scale.set_value(src.brightness)
+            self.wave_row.set_value(src.wave_size)
+        finally:
+            self._loading = False
+        self._update_visibility()
 
     def _preview(self):
         t = time.monotonic() - self.engine._epoch
@@ -164,15 +189,19 @@ class SoftwareEffectEditor(Adw.PreferencesGroup):
         for i, row in enumerate(self.color_rows):
             row.set_visible(i < shown)
         native = self.sync and info.native
-        self.speed_row.set_visible(info.uses_speed)
+        self.speed_row.set_visible(info.uses_speed and not native)
         self.wave_row.set_visible(info.spatial and not native)
         self.native_row.set_visible(native)
 
     def _on_effect(self, row, _):
+        if self._loading:
+            return
         self.p.effect = EFFECTS[row.get_selected()].id
         self._on_colors()
 
     def _on_colors(self):
+        if self._loading:
+            return
         info = self._info()
         n = int(self.ncolors.get_value()) if info.n_colors > 1 else max(1, info.n_colors)
         self.p.colors = [_hex(r.button.get_rgba()) for r in self.color_rows[:n]]
@@ -188,6 +217,7 @@ class HardwareEffectEditor(Adw.PreferencesGroup):
         super().__init__(title=title, description=description)
         self.p = params
         self.on_change = on_change
+        self._loading = False
         self.effects = dev.hardware_effects()
         ids = [e.id for e in self.effects]
         if params.effect not in ids:
@@ -208,9 +238,27 @@ class HardwareEffectEditor(Adw.PreferencesGroup):
 
     def _set(self, attr):
         def cb(v):
+            if self._loading:
+                return
             setattr(self.p, attr, v)
             self.on_change()
         return cb
+
+    def load(self, effect: str, color: str, speed: int, brightness: int):
+        """Show (and store) these values without treating them as a user edit."""
+        self._loading = True
+        try:
+            self.p.effect, self.p.color, self.p.speed, self.p.brightness = (
+                effect, color, speed, brightness)
+            ids = [e.id for e in self.effects]
+            if effect in ids:
+                self.effect_row.set_selected(ids.index(effect))
+            self.color.button.set_rgba(_rgba(color))
+            self.speed.scale.set_value(speed)
+            self.bright.scale.set_value(brightness)
+        finally:
+            self._loading = False
+        self._update_visibility()
 
     def _update_visibility(self):
         e = next((x for x in self.effects if x.id == self.p.effect), None)
@@ -219,6 +267,8 @@ class HardwareEffectEditor(Adw.PreferencesGroup):
         self.bright.set_visible(bool(e and e.has_brightness))
 
     def _on_effect(self, row, _):
+        if self._loading:
+            return
         if self.effects:
             self.p.effect = self.effects[row.get_selected()].id
         self._update_visibility()
@@ -336,6 +386,7 @@ class DevicePage(Adw.PreferencesPage):
             self.add(self.sw_editor)
             self._update_kind()
             self.own_widgets = [own, self.hw_editor, self.sw_editor]
+            self.own_hw, self.own_sw = self.hw_editor, self.sw_editor
         else:
             self.mimic_row = Adw.SwitchRow(
                 title=_('Mimic Sync'),
@@ -350,6 +401,7 @@ class DevicePage(Adw.PreferencesPage):
                               'to its flash memory (written once you stop adjusting for 1 second)'))
             self.add(hw)
             self.own_widgets = [hw]
+            self.own_hw, self.own_sw = hw, None
         # Shown while the own effect is overridden by Sync, so its controls don't look live.
         self.overridden = Adw.ActionRow(
             title=_('Own effect is not in use'),
@@ -357,6 +409,29 @@ class DevicePage(Adw.PreferencesPage):
         self.overridden.add_prefix(Gtk.Image(icon_name='dialog-information-symbolic'))
         head.add(self.overridden)
         self.refresh()
+
+    def _mirror_sync(self):
+        """While Sync overrides this device, its own effect shows (and keeps) what Sync is
+        actually applying, so turning Sync off for it continues the same look (and, for a
+        flash-saving keyboard, needs no new write)."""
+        cfg, eng, dev = self.win.cfg, self.win.engine, self.dev
+        s = cfg.device(dev.key)
+        changed = False
+        if self.own_sw is not None:
+            p = cfg.sync
+            cur = s.software
+            if (cur.effect, cur.colors, cur.speed, cur.brightness, cur.wave_size) != (
+                    p.effect, p.colors, p.speed, p.brightness, p.wave_size):
+                self.own_sw.load(p)
+                changed = True
+        hw = eng._closest_hw(dev, cfg.sync)
+        if hw and self.own_hw is not None:
+            h = s.hardware
+            if (h.effect, h.color, h.speed, h.brightness) != hw:
+                self.own_hw.load(*hw)
+                changed = True
+        if changed:
+            self.win.save_later()
 
     def _add_zone_sizes(self, win, dev):
         if not isinstance(dev, OpenRGBDevice):
@@ -418,6 +493,8 @@ class DevicePage(Adw.PreferencesPage):
             synced = cfg.device(dev.key).mimic_sync
         for w in self.own_widgets:
             w.set_sensitive(not synced)
+        if synced:
+            self._mirror_sync()
         self.overridden.set_visible(synced)
         self.overridden.set_subtitle(
             _('This device follows Sync, so change speed, color and brightness on the Sync '

@@ -98,9 +98,10 @@ TRANSLATIONS = {
     'Built-in: {effect}': 'Có sẵn: {effect}',
     'built-in {effect}': 'hiệu ứng có sẵn {effect}',
     'Uses each device’s own built-in effect': 'Dùng hiệu ứng có sẵn của từng thiết bị',
-    'Every device draws this effect itself, along its real LED layout. Speed and brightness apply to all of them; the preview is only an approximation.':
-        'Mỗi thiết bị tự vẽ hiệu ứng này theo đúng bố cục LED thật của nó. Tốc độ và độ sáng '
-        'áp dụng cho tất cả; ô xem trước chỉ mang tính minh họa.',
+    'Every device draws this effect itself, along its real LED layout, at its own speed (most devices don’t accept a speed for it). Brightness applies to all of them; the preview is only an approximation.':
+        'Mỗi thiết bị tự vẽ hiệu ứng này theo đúng bố cục LED thật và tốc độ riêng của nó (đa '
+        'số thiết bị không nhận thông số tốc độ cho hiệu ứng này). Độ sáng áp dụng cho tất cả; '
+        'ô xem trước chỉ mang tính minh họa.',
     '(applying…)': '(đang áp dụng…)',
     '{fps} fps · {ms} ms': '{fps} khung/giây · {ms} ms',
     'write errors ({n})': 'lỗi gửi lệnh ({n})',
