@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -21,6 +22,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk  # noqa: E402
 
 from . import VERSION  # noqa: E402
 from . import i18n, openrgb_runtime, update as upd  # noqa: E402
+from .power import PowerWatcher  # noqa: E402
 from .i18n import _  # noqa: E402
 from .config import MODE_HARDWARE, MODE_SOFTWARE, Config, HardwareParams  # noqa: E402
 from .devices import TYPE_LABELS, Device, OpenRGBDevice  # noqa: E402
@@ -677,7 +679,7 @@ class MainWindow(Adw.ApplicationWindow):
 
 class LedSyncApp(Adw.Application):
     def __init__(self, hidden: bool):
-        super().__init__(application_id=APP_ID)
+        super().__init__(application_id=APP_ID, register_session=True)
         self.start_hidden = hidden
         self.cfg = Config.load()
         i18n.set_language(self.cfg.language)
@@ -692,6 +694,12 @@ class LedSyncApp(Adw.Application):
     def do_startup(self):
         Adw.Application.do_startup(self)
         self.hold()   # keep running in the tray when the window is closed
+        # "When the PC is off, the LEDs are off": shutdown/sleep via logind, the GNOME
+        # session ending (logout, or power off from the menu), and plain SIGTERM.
+        self.power = PowerWatcher(self.engine.lights_off, self.engine.lights_on)
+        self.power.start()
+        self.connect('query-end', self._on_session_end)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_sigterm)
         about = Gio.SimpleAction.new('about', None)
         about.connect('activate', self._on_about)
         self.add_action(about)
@@ -766,12 +774,26 @@ class LedSyncApp(Adw.Application):
             self.window.rebuild()
         return GLib.SOURCE_REMOVE
 
-    def quit_app(self):
-        self.engine.stop()   # streamed devices are left on a matching built-in effect
+    def quit_app(self, lights_off: bool = False):
+        # Quit from the menu: streamed devices are left on a matching built-in effect.
+        # Session end / SIGTERM: the PC is going away, so blank the standby-lit ones.
+        self.engine.stop(lights_off=lights_off)
+        self.power.stop()
         if self.tray:
             self.tray.stop()
         self.release()
         self.quit()
+
+    def _on_session_end(self, *_args):
+        log.info('session ending: turning the lights off')
+        self.engine.lights_off()
+        # If the logout/shutdown gets cancelled we are still running: come back.
+        GLib.timeout_add_seconds(60, lambda: (self.engine.lights_on(), False)[1])
+
+    def _on_sigterm(self):
+        log.info('SIGTERM: turning the lights off and quitting')
+        self.quit_app(lights_off=True)
+        return GLib.SOURCE_REMOVE
 
     # ---- updates (GitHub Releases); network only when the user asks
     def _in_background(self, work, done, errors=(upd.UpdateError,)):

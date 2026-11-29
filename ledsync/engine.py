@@ -182,6 +182,7 @@ class Engine:
         self._next_launch = 0.0
         self._rescan = threading.Event()
         self._prepare_retry: dict[str, float] = {}   # key -> earliest next attempt
+        self.paused = False      # lights_off() until lights_on(): don't touch devices
         self._onboard_checked: set[tuple] = set()
 
     # ---------------------------------------------------------------- public
@@ -201,11 +202,55 @@ class Engine:
         self.thread = threading.Thread(target=self._loop, name='led-engine', daemon=True)
         self.thread.start()
 
-    def stop(self):
-        """Stop streaming and leave every streamed device on a sensible built-in effect."""
+    # Devices that keep standby power when the PC is off or asleep (ARGB/RGB headers on
+    # the motherboard and what hangs off them). RAM, GPU and USB peripherals lose power.
+    STANDBY_KINDS = ('motherboard', 'ledstrip', 'cooler', 'case')
+
+    def lights_off(self):
+        """Before shutdown/sleep/logout: stop streaming and blank the devices that would
+        otherwise stay lit on standby power (frozen on the last streamed color)."""
+        with self.lock:
+            self.paused = True
+            self._stop_workers()
+            for dev in self.devices:
+                if dev.kind not in self.STANDBY_KINDS:
+                    continue
+                try:
+                    off = next((e.id for e in dev.hardware_effects() if e.label.lower() == 'off'),
+                               None)
+                    if off is not None:
+                        dev.apply_hardware_effect(off, '#000000', 1, 0)
+                    elif dev.streamable:
+                        # No 'Off' mode (e.g. IT5711): Direct mode holds the last frame, so
+                        # make that frame black.
+                        dev.prepare()
+                        dev.write([(0, 0, 0)] * max(1, dev.led_count))
+                        dev.release()
+                    log.info('%s: lights off', dev.name)
+                except Exception as e:  # noqa: BLE001
+                    log.warning('%s: could not turn off (%s)', dev.name, e)
+                self.hw_applied.pop(dev.key, None)
+        time.sleep(0.3)   # let OpenRGB push the last writes before we're gone
+
+    def lights_on(self):
+        """After resume (or a cancelled shutdown/logout): carry on where we left off."""
+        with self.lock:
+            self.hw_applied.clear()
+            self.paused = False
+        self._epoch = time.monotonic()
+        self.request_rescan()   # devices may have been reset while asleep
+
+    def stop(self, lights_off: bool = False):
+        """Stop streaming. Normally leave every streamed device on a sensible built-in
+        effect; with lights_off (shutdown/logout), blank the standby-powered ones."""
         self.running = False
         if self.thread:
             self.thread.join(timeout=3)
+        if lights_off:
+            if not self.paused:
+                self.lights_off()
+            self.client.close()
+            return
         with self.lock:
             streamed = list(self.workers)
             fallbacks = {k: self._fallback_hw(d) for k in streamed if (d := self._dev(k))}
@@ -656,6 +701,9 @@ class Engine:
         next_drain = 0.0
         while self.running:
             now = time.monotonic()
+            if self.paused:
+                time.sleep(0.2)
+                continue
             if now >= next_native:
                 next_native = now + 3.0
                 if self._scan_native():
