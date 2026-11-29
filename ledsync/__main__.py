@@ -30,11 +30,20 @@ def main(argv=None):
 
     if args.list:
         from .devices import FusionGPUDevice, KeychronDevice, OpenRGBDevice, sort_key
-        from .sdk import OpenRGBClient
+        from .sdk import OpenRGBClient, SDKError
         cfg = Config.load()
         c = OpenRGBClient(cfg.openrgb_host, cfg.openrgb_port)
-        c.connect()
-        devs = [OpenRGBDevice(c, x) for x in c.controllers()]
+        try:
+            c.connect()
+            devs = [OpenRGBDevice(c, x) for x in c.controllers()]
+            print(f'OpenRGB server: protocol {c.protocol}')
+        except (OSError, SDKError) as e:
+            from .openrgb_runtime import find_openrgb
+            found = find_openrgb(cfg.openrgb_command)
+            print(f'OpenRGB server not reachable ({e}).',
+                  f'Installed: {found[2]}' if found else 'OpenRGB is not installed;',
+                  '' if found else 'open LED Sync and choose "Set Up…".')
+            devs = []
         g = FusionGPUDevice.detect(cfg.gpu_direct_zones)
         if g:
             devs.append(g)
@@ -43,7 +52,6 @@ def main(argv=None):
             if k:
                 devs.append(k)
         devs.sort(key=sort_key)
-        print(f'protocol {c.protocol}')
         for d in devs:
             fx = ', '.join(e.label for e in d.hardware_effects()[:6])
             print(f'{d.kind:12} {d.name:36} leds={d.led_count:<4} stream={str(d.streamable):5} '

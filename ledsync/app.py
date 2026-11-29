@@ -20,10 +20,10 @@ gi.require_version('Adw', '1')
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk  # noqa: E402
 
 from . import VERSION  # noqa: E402
-from . import i18n, update as upd  # noqa: E402
+from . import i18n, openrgb_runtime, update as upd  # noqa: E402
 from .i18n import _  # noqa: E402
 from .config import MODE_HARDWARE, MODE_SOFTWARE, Config, HardwareParams  # noqa: E402
-from .devices import TYPE_LABELS, Device  # noqa: E402
+from .devices import TYPE_LABELS, Device, OpenRGBDevice  # noqa: E402
 from .effects import (EFFECTS, EFFECTS_BY_ID, EffectParams, render_spatial,  # noqa: E402
                       render_uniform)
 from .engine import STREAM_SYNC, Engine  # noqa: E402
@@ -292,6 +292,7 @@ class DevicePage(Adw.PreferencesPage):
         self.status_row = Adw.ActionRow(title=_('Running'), subtitle='')
         head.add(self.status_row)
         self.follow_row = None
+        self._add_zone_sizes(win, dev)
 
         if dev.streamable:
             self.follow_row = Adw.SwitchRow(title=_('Follow Sync'))
@@ -327,6 +328,38 @@ class DevicePage(Adw.PreferencesPage):
                 dev, s.hardware, win.save_later, title=_('Own effect'),
                 description=_("This device can't take streamed colors. Every effect change is saved "
                               'to its flash memory (written once you stop adjusting for 1 second)')))
+
+    def _add_zone_sizes(self, win, dev):
+        if not isinstance(dev, OpenRGBDevice):
+            return
+        zones = [(i, z) for i, z in enumerate(dev.ctrl.zones) if z.leds_min != z.leds_max]
+        if not zones:
+            return
+        group = Adw.PreferencesGroup(
+            title=_('LED count'),
+            description=_('Set each header to at least the number of LEDs connected to it '
+                          '(all fans in a chain together). Extra LEDs are ignored; too few '
+                          'leave part of the lights unchanged.'))
+        self.add(group)
+        self._zone_src = {}
+        for _i, z in zones:
+            row = Adw.SpinRow.new_with_range(z.leds_min, min(z.leds_max, 300), 1)
+            row.set_title(z.name)
+            row.set_value(z.leds_count)
+            row.connect('notify::value', lambda r, _p, name=z.name: self._zone_changed(name, r))
+            group.add(row)
+
+    def _zone_changed(self, name, row):
+        # Resizing makes OpenRGB re-enumerate (and this page is rebuilt), so wait until
+        # the value stops changing.
+        if self._zone_src.get(name):
+            GLib.source_remove(self._zone_src[name])
+
+        def apply():
+            self._zone_src[name] = 0
+            self.win.engine.set_zone_size(self.dev.key, name, int(row.get_value()))
+            return GLib.SOURCE_REMOVE
+        self._zone_src[name] = GLib.timeout_add(1200, apply)
 
     def _on_kind(self, row, _):
         self.win.cfg.device(self.dev.key).mode = MODE_SOFTWARE if row.get_selected() else MODE_HARDWARE
@@ -388,6 +421,9 @@ class MainWindow(Adw.ApplicationWindow):
                                        tooltip_text=_('Menu')))
         header.pack_end(restart)
         content_tb.add_top_bar(header)
+        self.banner = Adw.Banner(button_label=_('Set Up…'), revealed=False)
+        self.banner.connect('button-clicked', lambda *_: app.setup_openrgb())
+        content_tb.add_top_bar(self.banner)
         content_tb.set_content(self.stack)
         self.content = Adw.NavigationPage(title=_('Sync'), child=content_tb)
 
@@ -449,9 +485,26 @@ class MainWindow(Adw.ApplicationWindow):
         self.content.set_title(title)
 
     # ------------------------------------------------------------- status
+    def refresh_banner(self):
+        eng = self.engine
+        if eng.openrgb_connected or self.app.setup_running:
+            self.banner.set_revealed(False)
+            return
+        if eng.openrgb is None:
+            self.banner.set_title(_('OpenRGB is not installed. LED Sync needs it for the '
+                                    'motherboard, RAM and most other devices.'))
+        elif openrgb_runtime.missing_requirements():
+            self.banner.set_title(_('OpenRGB cannot reach your devices yet: device access '
+                                    'rules or the i2c-dev module are missing.'))
+        else:
+            self.banner.set_revealed(False)
+            return
+        self.banner.set_revealed(True)
+
     def refresh_status(self):
         eng = self.engine
         self.title.set_subtitle(eng.status)
+        self.refresh_banner()
         n = sum(1 for d in eng.devices if (p := eng.plans.get(d.key)) and p.kind == STREAM_SYNC)
         self.side_rows['sync'].set_subtitle(
             _('On · {n} devices').format(n=n) if self.cfg.sync_enabled else _('Off'))
@@ -509,6 +562,7 @@ class LedSyncApp(Adw.Application):
         self._first = True
         self.restart_requested = False
         self._checking_toast = None
+        self.setup_running = False
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -595,12 +649,12 @@ class LedSyncApp(Adw.Application):
         self.quit()
 
     # ---- updates (GitHub Releases); network only when the user asks
-    def _in_background(self, work, done):
+    def _in_background(self, work, done, errors=(upd.UpdateError,)):
         """Run work() in a thread, then done(result, error) on the main loop."""
         def run():
             try:
                 result, error = work(), None
-            except upd.UpdateError as e:
+            except errors as e:
                 result, error = None, str(e)
             except Exception as e:  # noqa: BLE001 - surface anything unexpected to the user
                 result, error = None, _('Unexpected error: {error}').format(error=e)
@@ -704,6 +758,105 @@ class LedSyncApp(Adw.Application):
         if rid == 'restart':
             self.restart_requested = True
             self.quit_app()
+
+    # ---- OpenRGB setup assistant
+    def setup_openrgb(self):
+        eng = self.engine
+        found = eng.locate_openrgb()
+        missing = openrgb_runtime.missing_requirements()
+        if found is None:
+            body = _('LED Sync will download OpenRGB {version} ({size} MB) from codeberg.org, '
+                     'check it against a known checksum and keep it in your home folder. '
+                     'Then it installs OpenRGB’s device access rules and loads the i2c-dev '
+                     'module; you will be asked for your password once.').format(
+                version=openrgb_runtime.OPENRGB_VERSION,
+                size=round(openrgb_runtime.APPIMAGE_SIZE / 1e6))
+            body += '\n\n' + _('Prefer your distribution’s package? Install it (for example '
+                                'sudo apt install openrgb) and restart LED Sync. Older OpenRGB '
+                                'versions may not support all devices.')
+        else:
+            body = _('OpenRGB was found ({where}). LED Sync will install its device access '
+                     'rules and load the i2c-dev module; you will be asked for your '
+                     'password.').format(where=found[2])
+            if not missing:
+                body = _('OpenRGB is installed and set up. Starting it…')
+        self._alert(_('Set Up OpenRGB'), body,
+                    [('cancel', _('Cancel'), None),
+                     ('setup', _('Set Up'), Adw.ResponseAppearance.SUGGESTED)],
+                    default='setup',
+                    on_response=lambda rid: rid == 'setup' and self._run_setup(found is None))
+
+    def _run_setup(self, download: bool):
+        self.setup_running = True
+        if self.window:
+            self.window.refresh_banner()
+        toast = self.window.notify(_('Setting up OpenRGB…'), timeout=0)
+        progress = {'last': -1}
+
+        def report(frac):
+            pct = int(frac * 100) // 10 * 10
+            if pct != progress['last']:
+                progress['last'] = pct
+                GLib.idle_add(lambda: (toast.set_title(
+                    _('Downloading OpenRGB… {pct}%').format(pct=pct)), False)[1])
+
+        def work():
+            if download:
+                appimage = openrgb_runtime.download_appimage(report)
+                GLib.idle_add(lambda: (toast.set_title(_('Unpacking OpenRGB…')), False)[1])
+                openrgb_runtime.extract_appimage(appimage)
+            cmd, env, _desc = self.engine.locate_openrgb()
+            if openrgb_runtime.missing_requirements():
+                rules = openrgb_runtime.generate_udev_rules(cmd, env)
+                return openrgb_runtime.root_setup_command(rules)
+            return None
+
+        def done(root_cmd, error):
+            if error:
+                self._setup_finished(toast, error)
+            elif root_cmd is None:
+                self._setup_finished(toast, None)
+            else:
+                toast.set_title(_('Waiting for your password…'))
+                try:
+                    proc = Gio.Subprocess.new(root_cmd, Gio.SubprocessFlags.STDOUT_PIPE
+                                              | Gio.SubprocessFlags.STDERR_MERGE)
+                except GLib.Error as e:
+                    self._setup_finished(toast, e.message)
+                    return
+                proc.communicate_utf8_async(
+                    None, None, lambda p, res: self._root_setup_done(p, res, toast))
+
+        self._in_background(work, done, errors=(openrgb_runtime.SetupError, OSError))
+
+    def _root_setup_done(self, proc, res, toast):
+        try:
+            _ok, out, _err = proc.communicate_utf8_finish(res)
+        except GLib.Error as e:
+            out = e.message
+        status = proc.get_exit_status() if proc.get_if_exited() else -1
+        if status in (126, 127):
+            self._setup_finished(toast, _('Setup cancelled.'), cancelled=True)
+        elif status != 0:
+            tail = '\n'.join((out or '').strip().splitlines()[-4:])
+            self._setup_finished(toast, _('The setup step exited with code {code}.').format(
+                code=status) + '\n\n' + tail)
+        else:
+            self._setup_finished(toast, None)
+
+    def _setup_finished(self, toast, error, cancelled=False):
+        self.setup_running = False
+        toast.dismiss()
+        if error and cancelled:
+            self.window.notify(error)
+        elif error:
+            self._alert(_('OpenRGB setup failed'), error, [('ok', _('OK'), None)])
+        else:
+            self.window.notify(_('OpenRGB is set up. Detecting devices…'))
+            self.engine.locate_openrgb()
+            self.engine.restart_openrgb()
+        if self.window:
+            self.window.refresh_banner()
 
     def _on_about(self, *_):
         dlg = Adw.AboutDialog(

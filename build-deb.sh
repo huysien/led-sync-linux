@@ -21,7 +21,7 @@ d() { mkdir -p "$BUILD$1"; }
 
 # ---- program files
 d "$LIB/ledsync/locales"
-install -m 0644 ledsync/*.py "$BUILD$LIB/ledsync/"
+install -m 0644 ledsync/*.py ledsync/setup_root.sh "$BUILD$LIB/ledsync/"
 install -m 0644 ledsync/locales/*.py "$BUILD$LIB/ledsync/locales/"
 d /usr/bin
 cat > "$BUILD/usr/bin/led-sync" <<EOF

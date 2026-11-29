@@ -20,7 +20,6 @@ TRANSLATIONS = {
     'Starting': 'Đang khởi động',
     'Starting OpenRGB…': 'Đang khởi động OpenRGB…',
     'Waiting for OpenRGB…': 'Đang chờ OpenRGB…',
-    'OpenRGB AppImage not found': 'Không tìm thấy OpenRGB AppImage',
     'Connected to OpenRGB · {n} devices': 'Đã kết nối OpenRGB · {n} thiết bị',
     'No devices yet': 'Chưa có thiết bị',
 
@@ -149,4 +148,49 @@ TRANSLATIONS = {
     '“Gigabyte”, “AORUS”, “RGB Fusion”, “Keychron”, “Logitech”, “LIGHTSYNC” and other product names are trademarks of their respective owners, used only to identify compatible hardware.':
         '“Gigabyte”, “AORUS”, “RGB Fusion”, “Keychron”, “Logitech”, “LIGHTSYNC” và các tên sản phẩm '
         'khác là nhãn hiệu của chủ sở hữu tương ứng, chỉ được dùng để chỉ phần cứng tương thích.',
+
+    # --- OpenRGB setup
+    'OpenRGB is not installed': 'Chưa cài OpenRGB',
+    'OpenRGB is not installed. LED Sync needs it for the motherboard, RAM and most other devices.':
+        'Chưa cài OpenRGB. LED Sync cần nó để điều khiển bo mạch chủ, RAM và hầu hết thiết bị khác.',
+    'OpenRGB cannot reach your devices yet: device access rules or the i2c-dev module are missing.':
+        'OpenRGB chưa truy cập được thiết bị: còn thiếu quy tắc truy cập thiết bị hoặc module i2c-dev.',
+    'Set Up…': 'Thiết lập…',
+    'Set Up': 'Thiết lập',
+    'Set Up OpenRGB': 'Thiết lập OpenRGB',
+    'Cancel': 'Hủy',
+    'LED Sync will download OpenRGB {version} ({size} MB) from codeberg.org, check it against a known checksum and keep it in your home folder. Then it installs OpenRGB’s device access rules and loads the i2c-dev module; you will be asked for your password once.':
+        'LED Sync sẽ tải OpenRGB {version} ({size} MB) từ codeberg.org, đối chiếu với mã kiểm tra '
+        'đã biết và lưu trong thư mục cá nhân của bạn. Sau đó cài quy tắc truy cập thiết bị của '
+        'OpenRGB và nạp module i2c-dev; bạn sẽ được hỏi mật khẩu một lần.',
+    'Prefer your distribution’s package? Install it (for example sudo apt install openrgb) and restart LED Sync. Older OpenRGB versions may not support all devices.':
+        'Muốn dùng gói của bản phân phối? Hãy cài nó (ví dụ sudo apt install openrgb) rồi khởi '
+        'động lại LED Sync. Các bản OpenRGB cũ có thể không hỗ trợ đủ thiết bị.',
+    'OpenRGB was found ({where}). LED Sync will install its device access rules and load the i2c-dev module; you will be asked for your password.':
+        'Đã tìm thấy OpenRGB ({where}). LED Sync sẽ cài quy tắc truy cập thiết bị của nó và nạp '
+        'module i2c-dev; bạn sẽ được hỏi mật khẩu.',
+    'OpenRGB is installed and set up. Starting it…': 'OpenRGB đã được cài và thiết lập. Đang khởi động…',
+    'OpenRGB {version} installed by LED Sync': 'OpenRGB {version} do LED Sync cài',
+    'OpenRGB udev rules (device access without root)':
+        'quy tắc udev của OpenRGB (truy cập thiết bị không cần root)',
+    'the i2c-dev kernel module (RAM, motherboard and GPU over I2C)':
+        'module nhân i2c-dev (RAM, bo mạch chủ và card đồ họa qua I2C)',
+    'Setting up OpenRGB…': 'Đang thiết lập OpenRGB…',
+    'Downloading OpenRGB… {pct}%': 'Đang tải OpenRGB… {pct}%',
+    'Unpacking OpenRGB…': 'Đang giải nén OpenRGB…',
+    'Waiting for your password…': 'Đang chờ bạn nhập mật khẩu…',
+    'Setup cancelled.': 'Đã hủy thiết lập.',
+    'The setup step exited with code {code}.': 'Bước thiết lập kết thúc với mã lỗi {code}.',
+    'OpenRGB setup failed': 'Thiết lập OpenRGB thất bại',
+    'OpenRGB is set up. Detecting devices…': 'Đã thiết lập OpenRGB. Đang dò thiết bị…',
+    'Could not unpack OpenRGB: {error}': 'Không giải nén được OpenRGB: {error}',
+    'OpenRGB did not produce udev rules.': 'OpenRGB không tạo được quy tắc udev.',
+    'The downloaded OpenRGB does not match the expected checksum.':
+        'File OpenRGB tải về không khớp với mã kiểm tra mong đợi.',
+
+    # --- LED count
+    'LED count': 'Số LED',
+    'Set each header to at least the number of LEDs connected to it (all fans in a chain together). Extra LEDs are ignored; too few leave part of the lights unchanged.':
+        'Đặt mỗi cổng ít nhất bằng số LED đang cắm vào nó (cộng tất cả quạt nối tiếp). LED dư '
+        'sẽ được bỏ qua; đặt thiếu thì một phần đèn sẽ không đổi màu.',
 }

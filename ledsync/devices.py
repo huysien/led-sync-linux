@@ -10,6 +10,7 @@ is written to flash) only ever get built-in effects.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 
 from . import gpu_i2c, keychron
@@ -213,7 +214,9 @@ class FusionGPUDevice(Device):
         if sub not in SUPPORTED_GPUS:
             return None
         bus = gpu_i2c.find_bus()
-        if not bus:
+        # The bus shows up in sysfs even without the i2c-dev module, but /dev/i2c-N
+        # (needed to talk to it) only exists once i2c-dev is loaded.
+        if not bus or not os.path.exists(bus):
             return None
         return FusionGPUDevice(bus, SUPPORTED_GPUS[sub], sub, zones)
 
@@ -241,6 +244,11 @@ class KeychronDevice(Device):
         self.kind = 'keyboard'
         self.led_count = 84
         self.location = path
+        # The device node is recreated on every replug, even if it gets the same name.
+        try:
+            self.node_id = (path, os.stat(path).st_ctime_ns)
+        except OSError:
+            self.node_id = (path, 0)
 
     def hardware_effects(self):
         return [HwEffect(i, self.LABELS[i], i in self.COLORED, i not in ('static', 'off'),
@@ -252,7 +260,10 @@ class KeychronDevice(Device):
             raise OSError('Keychron K6 not connected')
         period = round(keychron.MAX_LEVEL * (1 - _frac(speed)))       # 15 = slowest
         bright = round(keychron.MAX_LEVEL * brightness / 100)
-        keychron.KeychronK6(path).set_effect(effect_id, hex_to_rgb(color), bright, period)
+        # Reads the stored effect first: identical -> just restart it (no flash write).
+        wrote = keychron.KeychronK6(path).ensure_effect(effect_id, hex_to_rgb(color), bright, period)
+        log.info('%s: %s %s', self.name, 'wrote' if wrote else 'already set, restarted',
+                 effect_id)
 
     @staticmethod
     def detect() -> 'KeychronDevice | None':

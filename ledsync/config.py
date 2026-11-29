@@ -64,9 +64,13 @@ class Config:
     devices: dict[str, DeviceSetting] = field(default_factory=dict)
     openrgb_host: str = '127.0.0.1'
     openrgb_port: int = 6742
-    openrgb_appimage: str = os.path.expanduser(
-        '~/Applications/openrgb/OpenRGB_1.1_x86_64.AppImage')
+    # OpenRGB to start when no server is running: '' = find it (see openrgb_runtime),
+    # or a path to an executable / AppImage.
+    openrgb_command: str = ''
     launch_openrgb: bool = True
+    # Resizable OpenRGB zones (e.g. ARGB headers): device key -> {zone name: LED count}.
+    # Kept here so they survive an OpenRGB reinstall; applied on every connect.
+    zone_sizes: dict[str, dict[str, int]] = field(default_factory=dict)
     # Per-device-type frame-rate caps; slow buses (SMBus RAM, GPU I2C) get lower caps.
     max_fps: dict[str, int] = field(default_factory=lambda: {
         'dram': 20, 'gpu': 10, 'motherboard': 60, 'keyboard': 30, 'mouse': 30, 'default': 30})
@@ -94,6 +98,10 @@ class Config:
         # v1 -> v2: 'effect' became 'sync'; devices were plain booleans.
         if 'effect' in raw and 'sync' not in raw:
             raw['sync'] = raw.pop('effect')
+        # <= 1.1: fixed AppImage path. Keep it only if it points somewhere real.
+        old = raw.pop('openrgb_appimage', None)
+        if old and 'openrgb_command' not in raw and os.path.exists(os.path.expanduser(old)):
+            raw['openrgb_command'] = old
         for k, v in raw.items():
             if k == 'sync' and isinstance(v, dict):
                 cfg.sync = EffectParams(**{**asdict(EffectParams()), **v})

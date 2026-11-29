@@ -27,7 +27,9 @@ import threading
 import time
 from dataclasses import dataclass
 
+from . import openrgb_runtime
 from .config import MODE_SOFTWARE, Config, DeviceSetting
+from .openrgb_setup import disable_native_detectors
 from .devices import Device, FusionGPUDevice, KeychronDevice, OpenRGBDevice, sort_key
 from .i18n import _
 from .effects import EFFECTS_BY_ID, EffectParams, render_spatial, render_uniform
@@ -164,8 +166,15 @@ class Engine:
         self.frame_ms = 0.0
         self.listeners: list = []     # callables notified when the device list changes
         self._epoch = time.monotonic()
-        self._launched = False
         self.shadowed: list[str] = []   # OpenRGB devices replaced by a native driver
+        # OpenRGB server management
+        self.openrgb: tuple | None = None          # (cmd, env, description) if installed
+        self.openrgb_devices: list[Device] = []
+        self.native_devices: list[Device] = []
+        self._server: subprocess.Popen | None = None
+        self._next_launch = 0.0
+        self._rescan = threading.Event()
+        self._prepare_retry: dict[str, float] = {}   # key -> earliest next attempt
 
     # ---------------------------------------------------------------- public
     @property
@@ -178,13 +187,8 @@ class Engine:
         self._status = (text, args)
 
     def start(self):
-        try:   # before OpenRGB is (re)started, so its next detection skips them
-            from .openrgb_setup import disable_native_detectors
-            _, changed = disable_native_detectors()
-            if changed:
-                log.info('disabled OpenRGB detectors for natively driven hardware: %s', changed)
-        except (OSError, ValueError):
-            pass   # OpenRGB never ran yet; LED Sync still ignores its copies
+        self._disable_native_detectors()   # before OpenRGB starts, so it skips them
+        self.locate_openrgb()
         self.running = True
         self.thread = threading.Thread(target=self._loop, name='led-engine', daemon=True)
         self.thread.start()
@@ -202,6 +206,30 @@ class Engine:
                 if hw:
                     self._apply_hw(self._dev(key), hw)
         self.client.close()
+
+    # --- OpenRGB installation state (used by the setup assistant)
+    def locate_openrgb(self):
+        self.openrgb = openrgb_runtime.find_openrgb(self.cfg.openrgb_command)
+        return self.openrgb
+
+    @property
+    def openrgb_connected(self) -> bool:
+        return self.client.connected
+
+    def request_rescan(self):
+        """Re-read OpenRGB's device list soon (e.g. after zone resizes or setup)."""
+        self._rescan.set()
+
+    def restart_openrgb(self):
+        """After setup (new udev rules, i2c-dev): restart our server so it can see devices."""
+        self._restart_own_server()
+        self._next_launch = 0.0
+        self.request_rescan()
+
+    def set_zone_size(self, key: str, zone: str, size: int):
+        self.cfg.zone_sizes.setdefault(key, {})[zone] = size
+        self.cfg.save()
+        self.request_rescan()
 
     def follows_sync(self, dev: Device) -> bool:
         if not dev.streamable:
@@ -321,8 +349,8 @@ class Engine:
                 if plan.streaming:
                     self.hw_pending.pop(dev.key, None)
                     self.hw_applied.pop(dev.key, None)
-                    if dev.key not in self.workers:
-                        self._start_worker(dev)
+                    if dev.key not in self.workers and self._can_start(dev, now):
+                        self._start_worker(dev, now)
                     continue
                 if dev.key in self.workers:
                     self._stop_worker(dev.key)
@@ -355,12 +383,19 @@ class Engine:
             with self.lock:
                 self.hw_inflight.discard(dev.key)
 
-    def _start_worker(self, dev: Device):
+    def _can_start(self, dev: Device, now: float) -> bool:
+        if isinstance(dev, OpenRGBDevice) and not self.client.connected:
+            return False
+        return now >= self._prepare_retry.get(dev.key, 0.0)
+
+    def _start_worker(self, dev: Device, now: float = 0.0):
         try:
             dev.prepare()
         except Exception as e:  # noqa: BLE001
-            log.warning('%s: prepare failed (%s)', dev.name, e)
+            log.warning('%s: prepare failed (%s), retrying in 5 s', dev.name, e)
+            self._prepare_retry[dev.key] = (now or time.monotonic()) + 5.0
             return
+        self._prepare_retry.pop(dev.key, None)
         fps = self.cfg.max_fps.get(dev.kind, self.cfg.max_fps.get('default', 30))
         delta = self.cfg.min_delta.get(dev.kind, self.cfg.min_delta.get('default', 0))
         w = DeviceWorker(dev, min(fps, self.cfg.fps), self.cfg.keepalive_seconds, delta)
@@ -395,80 +430,185 @@ class Engine:
         except OSError:
             return False
 
-    def _launch_openrgb(self):
-        if self._launched or not self.cfg.launch_openrgb:
-            return
-        if not os.path.exists(self.cfg.openrgb_appimage):
-            self._set_status('OpenRGB AppImage not found')
-            return
-        self._launched = True
-        self._set_status('Starting OpenRGB…')
-        subprocess.Popen([self.cfg.openrgb_appimage, '--server', '--noautoconnect'],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+    def _disable_native_detectors(self) -> list[str]:
+        try:
+            _names, changed = disable_native_detectors()
+        except (OSError, ValueError):
+            return []   # OpenRGB never ran yet; LED Sync still ignores its copies
+        if changed:
+            log.info('disabled OpenRGB detectors for natively driven hardware: %s', changed)
+        return changed
 
-    def _connect_and_scan(self):
-        with self.lock:
-            self._stop_workers()
-            self.client.close()
-            if not self._openrgb_up():
-                self._launch_openrgb()
-                raise SDKError('OpenRGB server not reachable')
-            self.client.connect()
-            ctrls = self.client.controllers()
-            devs: list[Device] = [OpenRGBDevice(self.client, c) for c in ctrls]
+    def _launch_openrgb(self, now: float):
+        if not self.cfg.launch_openrgb or now < self._next_launch:
+            return
+        if self._server is not None and self._server.poll() is None:
+            return   # ours is still starting up
+        if self.openrgb is None and self.locate_openrgb() is None:
+            self._set_status('OpenRGB is not installed')
+            self._next_launch = now + 10.0
+            return
+        cmd, env, desc = self.openrgb
+        log.info('starting OpenRGB server: %s', desc)
+        self._set_status('Starting OpenRGB…')
+        try:
+            self._server = openrgb_runtime.start_server(cmd, env)
+        except OSError as e:
+            log.warning('could not start OpenRGB (%s)', e)
+            self.openrgb = None
+        self._next_launch = now + 20.0   # detection takes a while; don't pile up servers
+
+    def _restart_own_server(self):
+        if self._server is not None and self._server.poll() is None:
+            log.info('restarting OpenRGB so its detector changes take effect')
+            self._drop_openrgb()   # its devices go away with it; don't write to them
+            self._server.terminate()
+            try:
+                self._server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._server.kill()
+            self._server = None
+            self._next_launch = 0.0
+
+    def _apply_zone_sizes(self, ctrls) -> bool:
+        """Resize OpenRGB zones (e.g. ARGB headers) to the counts saved in LED Sync's config,
+        so they survive an OpenRGB reinstall. Returns True if anything changed."""
+        changed = False
+        for c in ctrls:
+            sizes = self.cfg.zone_sizes.get(c.key, {})
+            for zi, z in enumerate(c.zones):
+                want = sizes.get(z.name)
+                if want is not None and z.leds_min <= want <= z.leds_max and want != z.leds_count:
+                    self.client.resize_zone(c.index, zi, want)
+                    changed = True
+        return changed
+
+    def _rebuild_device_list(self):
+        native = {d.key for d in self.native_devices}
+        devs: list[Device] = list(self.native_devices)
+        kb_native = any(isinstance(d, KeychronDevice) for d in self.native_devices)
+        gpu_native = any(isinstance(d, FusionGPUDevice) for d in self.native_devices)
+        for d in self.openrgb_devices:
             # Native drivers take precedence over OpenRGB's (broken) ones for the same
             # hardware; drop OpenRGB's copy so two drivers never fight over a device.
-            gpu = FusionGPUDevice.detect(self.cfg.gpu_direct_zones)
-            if gpu:
-                devs = [d for d in devs if not (d.kind == 'gpu' and 'AMDGPU' in d.location)]
-                devs.append(gpu)
-            kb = KeychronDevice.detect()
-            if kb:
-                devs = [d for d in devs if 'Keychron' not in d.name]
-                devs.append(kb)
-            kept = {d.key for d in devs}
-            self.shadowed = [c.name for c in ctrls if c.key not in kept]
-            devs.sort(key=sort_key)
-            self.devices = devs
-            self.plans.clear()
-            # Freshly detected controllers may have been reset: write built-ins again,
-            # except flash-saving devices, which keep their state across rescans.
-            for d in devs:
-                if d.streamable:
-                    self.hw_applied.pop(d.key, None)
+            if gpu_native and d.kind == 'gpu' and 'AMDGPU' in d.location:
+                continue
+            if kb_native and 'Keychron' in d.name:
+                continue
+            devs.append(d)
+        kept = {d.key for d in devs}
+        self.shadowed = [d.name for d in self.openrgb_devices if d.key not in kept]
+        devs.sort(key=sort_key)
+        for key in [k for k in self.workers if k not in kept]:
+            self._stop_worker(key)
+        self.devices = devs
+        for key in [k for k in self.plans if k not in kept]:
+            del self.plans[key]
+        n_rgb = len([d for d in devs if d.key not in native])
+        if self.client.connected:
             self._set_status('Connected to OpenRGB · {n} devices', n=len(devs))
-        self._notify()
+        elif not n_rgb and self._status[0] == 'Starting':
+            self._set_status('Waiting for OpenRGB…')
+
+    def _scan_native(self) -> bool:
+        """Detect hot-plugged natively driven devices. Returns True if the set changed."""
+        found: list[Device] = []
+        gpu = FusionGPUDevice.detect(self.cfg.gpu_direct_zones)
+        if gpu:
+            found.append(gpu)
+        kb = KeychronDevice.detect()
+        if kb:
+            found.append(kb)
+        old = {d.key: d for d in self.native_devices}
+        new = {d.key: d for d in found}
+        changed = old.keys() != new.keys()
+        for key, d in new.items():
+            o = old.get(key)
+            if o is None or getattr(o, 'node_id', o.location) != getattr(d, 'node_id', d.location):
+                changed = True
+                # (Re)connected: check and, if needed, rewrite its built-in effect.
+                self.hw_applied.pop(key, None)
+                log.info('%s connected at %s', d.name, d.location)
+            else:
+                new[key] = o   # keep the instance (open handles, worker)
+        if changed:
+            with self.lock:
+                self.native_devices = list(new.values())
+                self._rebuild_device_list()
+        return changed
+
+    def _connect_openrgb(self):
+        with self.lock:
+            for d in self.openrgb_devices:
+                if d.key in self.workers:
+                    self._stop_worker(d.key)
+            self.openrgb_devices = []
+            self.client.close()
+            self.client.connect()
+            ctrls = self.client.controllers()
+            if self._apply_zone_sizes(ctrls):
+                time.sleep(0.5)
+                ctrls = self.client.controllers()
+            self.openrgb_devices = [OpenRGBDevice(self.client, c) for c in ctrls]
+            # Freshly detected controllers may have been reset: write built-ins again.
+            for d in self.openrgb_devices:
+                self.hw_applied.pop(d.key, None)
+            self._rebuild_device_list()
+        if self._disable_native_detectors() and self.shadowed:
+            # First run on this machine: OpenRGB just created its config with its own
+            # drivers for our natively driven hardware enabled. Restart it once (if we own
+            # it) so it stops touching them.
+            self._restart_own_server()
+
+    def _drop_openrgb(self):
+        with self.lock:
+            self.client.close()
+            self.openrgb_devices = []
+            self._rebuild_device_list()
 
     # ------------------------------------------------------------ main loop
     def _loop(self):
         next_scan = 0.0
+        next_native = 0.0
         next_drain = 0.0
         while self.running:
             now = time.monotonic()
-            if not self.client.connected:
-                if now >= next_scan:
+            if now >= next_native:
+                next_native = now + 3.0
+                if self._scan_native():
+                    self._notify()
+
+            if not self.client.connected and (now >= next_scan or self._rescan.is_set()):
+                self._rescan.clear()
+                next_scan = now + 3.0
+                if self._openrgb_up():
                     try:
-                        self._connect_and_scan()
+                        self._connect_openrgb()
+                        self._notify()
                     except (OSError, SDKError) as e:
                         log.info('OpenRGB not ready: %s', e)
-                        if self._status[0] not in ('Starting OpenRGB…', 'OpenRGB AppImage not found'):
-                            self._set_status('Waiting for OpenRGB…')
-                        next_scan = now + 3.0
-                        self._notify()
-                time.sleep(0.2)
-                continue
-
-            if now >= next_drain:
-                self.client.drain()
+                        self._drop_openrgb()
+                        self._set_status('Waiting for OpenRGB…')
+                else:
+                    self._launch_openrgb(now)
+                    self._notify()
+            elif self.client.connected and now >= next_drain:
                 next_drain = now + 1.0
-                if self.client.list_changed.is_set():
+                self.client.drain()
+                if not self.client.connected:
+                    log.info('lost the OpenRGB server')
+                    self._drop_openrgb()
+                    self._set_status('Waiting for OpenRGB…')
+                    self._notify()
+                elif self.client.list_changed.is_set() or self._rescan.is_set():
+                    self._rescan.clear()
                     time.sleep(1.0)   # let OpenRGB finish (re)detection
                     try:
-                        self._connect_and_scan()
+                        self._connect_openrgb()
                     except (OSError, SDKError) as e:
                         log.info('rescan failed: %s', e)
-                    continue
+                        self._drop_openrgb()
+                    self._notify()
 
             self._reconcile(now)
             t_frame = time.perf_counter()

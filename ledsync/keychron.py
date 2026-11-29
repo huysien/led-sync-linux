@@ -24,6 +24,7 @@ import time
 VID_PID = '05AC:0000024F'   # Keychron K6 in wired mode (reports Apple IDs)
 HEADER = 0x04
 CMD_END = 0x02
+CMD_READ_EFFECT_PAGES = 0x12   # read back what CMD_EFFECT_PAGE wrote (read-only)
 CMD_EFFECT_PAGE = 0x13
 CMD_CUSTOMIZATION_ON = 0x18
 CMD_CUSTOMIZATION_OFF = 0x19
@@ -84,7 +85,72 @@ class KeychronK6:
         for i, b in (extra or {}).items():
             pkt[i] = b
         self._send(fd, pkt)
-        return self._read(fd)[3]
+        # Replies come from a queue: skip anything left over from an earlier exchange
+        # until the echo of this command (04 <cmd> 00 <status>) arrives.
+        for _ in range(40):
+            reply = self._read(fd)
+            if reply[0] == HEADER and reply[1] == c:
+                return reply[3]
+        return 0xFF
+
+    def read_active(self) -> dict | None:
+        """Read the stored active effect without writing anything.
+
+        The firmware answers 0x12 with the same 18 pages 0x13 writes: 5 pages of the effect
+        table, 3 empty, 9 pages of per-key colors ([80 R G B] slots), then the active effect
+        entry. Whether an echo of the command comes first varies, so the active entry is
+        found by content: the first page with the AA 55 check code after the color pages.
+        Returns {'effect', 'rgb', 'brightness', 'period'} or None if unreadable.
+        """
+        fd = os.open(self.path, os.O_RDWR)
+        try:
+            self._cmd(fd, CMD_END)       # close any half-finished exchange (harmless)
+            pkt = bytearray(64)
+            pkt[0], pkt[1], pkt[8] = HEADER, CMD_READ_EFFECT_PAGES, EFFECT_PAGES
+            self._send(fd, pkt)
+            replies = [self._read(fd) for _ in range(EFFECT_PAGES + 2)]
+            self._cmd(fd, CMD_END)
+        finally:
+            os.close(fd)
+
+        def is_color_page(p):
+            return p[0] == 0x80 and p[4] == 0x80 and p[8] == 0x80
+
+        last_color = max((i for i, p in enumerate(replies) if is_color_page(p)), default=None)
+        if last_color is None:
+            return None
+        for p in replies[last_color + 1:]:
+            if p[14:16] == bytes((CHECK_L, CHECK_H)):
+                name = next((k for k, v in EFFECTS.items() if v == p[0]), None)
+                return {'effect': name, 'rgb': tuple(p[1:4]), 'brightness': p[9],
+                        'period': p[10]}
+        return None
+
+    def start_effect(self):
+        """Restart the stored effect (no flash write)."""
+        fd = os.open(self.path, os.O_RDWR)
+        try:
+            pkt = bytearray(64)
+            pkt[0], pkt[1] = HEADER, CMD_START_EFFECT
+            self._send(fd, pkt)
+        finally:
+            os.close(fd)
+
+    def ensure_effect(self, effect: str, rgb=(255, 0, 0), brightness: int = MAX_LEVEL,
+                      period: int = 8) -> bool:
+        """Write the effect only if the stored one differs (every write goes to flash);
+        otherwise just restart it. Returns True if it had to write."""
+        want = {'effect': effect, 'rgb': tuple(rgb), 'brightness': max(0, min(MAX_LEVEL, brightness)),
+                'period': max(0, min(MAX_LEVEL, period))}
+        try:
+            have = self.read_active()
+        except OSError:
+            have = None
+        if have == want:
+            self.start_effect()
+            return False
+        self.set_effect(effect, rgb, brightness, period)
+        return True
 
     def set_effect(self, effect: str, rgb=(255, 0, 0), brightness: int = MAX_LEVEL,
                    period: int = 8, direction: int = 0, random_color: bool = False):

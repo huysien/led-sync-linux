@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 MAGIC = b'ORGB'
 PROTOCOL_VERSION = 5
+MIN_PROTOCOL_VERSION = 3   # brightness fields; OpenRGB 0.7+
 
 REQUEST_CONTROLLER_COUNT = 0
 REQUEST_CONTROLLER_DATA = 1
@@ -136,46 +137,51 @@ class _Reader:
         self.p += n
 
 
-def _parse_mode(r: _Reader) -> Mode:
+def _parse_mode(r: _Reader, proto: int) -> Mode:
     name = r.string()
     value = r.i32()
-    flags, smin, smax, bmin, bmax, cmin, cmax, speed, bright, direction, cmode = (
-        r.u32() for _ in range(11))
+    flags, smin, smax = r.u32(), r.u32(), r.u32()
+    bmin, bmax = (r.u32(), r.u32()) if proto >= 3 else (0, 0)
+    cmin, cmax, speed = r.u32(), r.u32(), r.u32()
+    bright = r.u32() if proto >= 3 else 0
+    direction, cmode = r.u32(), r.u32()
     ncol = r.u16()
     colors = [r.u32() for _ in range(ncol)]
     return Mode(name, value, flags, smin, smax, bmin, bmax, cmin, cmax, speed, bright,
                 direction, cmode, colors)
 
 
-def _parse_zone(r: _Reader) -> Zone:
+def _parse_zone(r: _Reader, proto: int) -> Zone:
     name = r.string()
     ztype = r.i32()
     lmin, lmax, lcount = r.u32(), r.u32(), r.u32()
     mlen = r.u16()
     r.skip(mlen)
-    nseg = r.u16()
-    for _ in range(nseg):
-        r.string()
-        r.skip(4 + 4 + 4)
-    r.u32()  # zone flags (protocol 5)
+    if proto >= 4:
+        for _ in range(r.u16()):    # segments
+            r.string()
+            r.skip(4 + 4 + 4)
+    if proto >= 5:
+        r.u32()                     # zone flags
     return Zone(name, ztype, lmin, lmax, lcount)
 
 
-def parse_controller(index: int, data: bytes) -> Controller:
+def parse_controller(index: int, data: bytes, proto: int = PROTOCOL_VERSION) -> Controller:
+    """Parse a controller data block sent for protocol version `proto` (3..5)."""
     r = _Reader(data)
     r.u32()  # data_size
     ctype = r.i32()
     name = r.string()
-    vendor = r.string()
+    vendor = r.string() if proto >= 1 else ''
     desc = r.string()
     version = r.string()
     serial = r.string()
     location = r.string()
     nmodes = r.u16()
     active = r.i32()
-    modes = [_parse_mode(r) for _ in range(nmodes)]
+    modes = [_parse_mode(r, proto) for _ in range(nmodes)]
     nzones = r.u16()
-    zones = [_parse_zone(r) for _ in range(nzones)]
+    zones = [_parse_zone(r, proto) for _ in range(nzones)]
     nleds = r.u16()
     led_names = []
     for _ in range(nleds):
@@ -183,10 +189,11 @@ def parse_controller(index: int, data: bytes) -> Controller:
         r.u32()  # led value
     ncolors = r.u16()
     r.skip(4 * ncolors)
-    ndisp = r.u16()
-    for _ in range(ndisp):
-        r.string()
-    flags = r.u32()
+    flags = 0
+    if proto >= 5:
+        for _ in range(r.u16()):    # alternative LED names
+            r.string()
+        flags = r.u32()
     return Controller(index, ctype, name, vendor, desc, version, serial, location, active,
                       modes, zones, led_names, flags)
 
@@ -201,12 +208,16 @@ def _pack_string(s: str) -> bytes:
     return struct.pack('<H', len(b)) + b
 
 
-def pack_mode(m: Mode) -> bytes:
+def pack_mode(m: Mode, proto: int = PROTOCOL_VERSION) -> bytes:
     out = _pack_string(m.name)
     out += struct.pack('<i', m.value)
-    out += struct.pack('<11I', m.flags, m.speed_min, m.speed_max, m.brightness_min,
-                       m.brightness_max, m.colors_min, m.colors_max, m.speed, m.brightness,
-                       m.direction, m.color_mode)
+    out += struct.pack('<3I', m.flags, m.speed_min, m.speed_max)
+    if proto >= 3:
+        out += struct.pack('<2I', m.brightness_min, m.brightness_max)
+    out += struct.pack('<3I', m.colors_min, m.colors_max, m.speed)
+    if proto >= 3:
+        out += struct.pack('<I', m.brightness)
+    out += struct.pack('<2I', m.direction, m.color_mode)
     out += struct.pack('<H', len(m.colors)) + b''.join(struct.pack('<I', c) for c in m.colors)
     return out
 
@@ -230,6 +241,10 @@ class OpenRGBClient:
         self._send(0, REQUEST_PROTOCOL_VERSION, struct.pack('<I', PROTOCOL_VERSION))
         _, pid, data = self._recv_until(REQUEST_PROTOCOL_VERSION)
         self.protocol = min(PROTOCOL_VERSION, struct.unpack('<I', data)[0])
+        if self.protocol < MIN_PROTOCOL_VERSION:
+            self.close()
+            raise SDKError(f'OpenRGB SDK protocol {self.protocol} is too old '
+                           f'(need {MIN_PROTOCOL_VERSION}+, OpenRGB 0.7 or later)')
         self._send(0, SET_CLIENT_NAME, self.name.encode() + b'\0')
 
     def close(self):
@@ -302,7 +317,7 @@ class OpenRGBClient:
         for i in range(count):
             self._send(i, REQUEST_CONTROLLER_DATA, struct.pack('<I', self.protocol))
             _, _, data = self._recv_until(REQUEST_CONTROLLER_DATA)
-            out.append(parse_controller(i, data))
+            out.append(parse_controller(i, data, self.protocol))
         return out
 
     def resize_zone(self, dev: int, zone_idx: int, size: int):
@@ -312,7 +327,7 @@ class OpenRGBClient:
         self._send(dev, RGBCONTROLLER_SETCUSTOMMODE)
 
     def update_mode(self, dev: int, mode_idx: int, mode: Mode):
-        body = struct.pack('<i', mode_idx) + pack_mode(mode)
+        body = struct.pack('<i', mode_idx) + pack_mode(mode, self.protocol)
         self._send(dev, RGBCONTROLLER_UPDATEMODE, struct.pack('<I', len(body) + 4) + body)
 
     def update_leds(self, dev: int, colors: list[tuple[int, int, int]]):

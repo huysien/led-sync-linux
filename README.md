@@ -20,7 +20,10 @@ LED Sync **computes the colors itself and streams them** to every device. All de
 - **Window** (GTK4 / libadwaita) with live previews, and a **top-bar icon** (StatusNotifierItem) to toggle Sync, restart effects or quit.
 - **English and Vietnamese** user interface, following the system language or chosen in **☰ → Language**. The change applies immediately, tray menu included.
 - **Check for Updates** from the app menu: downloads the new `.deb` from GitHub Releases, verifies it, and installs it.
-- **Hotplug**: picks up devices OpenRGB detects later, and starts the OpenRGB server itself if none is running.
+- **OpenRGB setup built in**: finds an installed OpenRGB (distro package, Flatpak or AppImage) and starts its server. If there is none, **Set Up…** downloads the official OpenRGB 1.1 (checksum-verified, no `libfuse2` needed) and installs its device access rules with one password prompt.
+- **Works without OpenRGB** for natively driven devices (the GPU and the Keychron K6), and keeps them running if OpenRGB stops.
+- **Hotplug**: picks up devices OpenRGB detects later, and notices when the Keychron K6 is plugged back in.
+- **LED counts for ARGB headers** are set in the app and stored in LED Sync's config, so they survive an OpenRGB reinstall.
 - Pure Python standard library + PyGObject, plus its own minimal OpenRGB SDK client. It needs no compiled code and no pip packages.
 
 ## Supported hardware
@@ -43,7 +46,11 @@ Tried it with other hardware? Please report the result in an [issue](https://git
 
 ### Requirements
 
-- **OpenRGB 1.1** with its udev rules installed and `i2c-dev` loaded (see the [OpenRGB docs](https://openrgb.org)). By default LED Sync starts `~/Applications/openrgb/OpenRGB_1.1_x86_64.AppImage --server --noautoconnect` if no server is running. Change `openrgb_appimage` in the config file to use another path, or start the server yourself. Run OpenRGB once before installing LED Sync so its config file exists.
+- **OpenRGB**. Nothing to do up front: if no OpenRGB server is running, LED Sync looks for an installed OpenRGB (in this order: `openrgb_command` from the config, the copy LED Sync installed, `openrgb` on `PATH`, the Flatpak `org.openrgb.OpenRGB`, any `*OpenRGB*.AppImage` under `~/Applications`) and starts it with `--server --noautoconnect`. If it finds none, or OpenRGB's udev rules are missing, the window shows a banner with **Set Up…**:
+  - it downloads [OpenRGB 1.1](https://openrgb.org/releases.html) (36 MB) from codeberg.org, checks it against a pinned SHA-256, and unpacks it to `~/.local/share/led-sync/openrgb/` (unpacked instead of mounted, so `libfuse2` is not needed);
+  - it asks for your password once to install the udev rules OpenRGB generates (`/etc/udev/rules.d/60-openrgb.rules`) and load `i2c-dev` ([`ledsync/setup_root.sh`](ledsync/setup_root.sh)).
+
+  Distribution packages also work (`sudo apt install openrgb`), but Ubuntu's is OpenRGB 0.9 and may not support newer hardware such as the ITE IT5711 motherboard controller.
 - Python ≥ 3.10, `python3-gi`, `gir1.2-gtk-4.0` (≥ 4.14) and `gir1.2-adw-1` (≥ 1.5). All of these are preinstalled on Ubuntu 24.04 and later.
 - For the top-bar icon: GNOME's **Ubuntu AppIndicators** extension (`ubuntu-appindicators@ubuntu.com`), or any desktop with a StatusNotifierItem host, such as KDE Plasma.
 
@@ -103,7 +110,9 @@ The **↻** button in the header (also in the tray menu) restarts every effect f
 | `fps` | Frame rate of the effect engine (default 30) |
 | `max_fps` | Per-device-type caps, e.g. `{"gpu": 10, "dram": 20}` |
 | `min_delta` | Per-device-type minimum color change before a frame is sent (`gpu`: 6) |
-| `openrgb_appimage`, `openrgb_host`, `openrgb_port`, `launch_openrgb` | How to reach (or start) the OpenRGB server |
+| `openrgb_command` | OpenRGB to start: empty (default) = find it, or a path to an executable or AppImage |
+| `openrgb_host`, `openrgb_port`, `launch_openrgb` | How to reach the OpenRGB server, and whether to start one |
+| `zone_sizes` | LED counts of resizable zones such as ARGB headers, per device: `{"<device key>": {"ARGB_V2_1": 120}}`. Set from the device page. |
 
 ### Updating
 
@@ -132,14 +141,15 @@ If games stutter while the GPU follows Sync, uncheck it and give it a built-in e
 
 ### Keychron K6
 
-The K6's stock firmware has no way to receive colors in real time. Every effect change is **written to the keyboard's flash memory**, which was confirmed by unplugging it with no software running. OpenRGB's *Custom* mode only turns its LEDs off and also persists. LED Sync therefore never streams to it: it writes a built-in effect only after the settings have been stable for one second. Probing notes and the probe tool are in [`tools/keychron_probe.py`](tools/keychron_probe.py).
+The K6's stock firmware has no way to receive colors in real time. Every effect change is **written to the keyboard's flash memory**, which was confirmed by unplugging it with no software running. OpenRGB's *Custom* mode only turns its LEDs off and also persists. LED Sync therefore never streams to it: it writes a built-in effect only after the settings have been stable for one second, and **reads the stored effect first** (command `0x12`), writing only if it differs and otherwise just restarting it. When the keyboard is plugged back in, LED Sync notices within a few seconds and does the same check, so a keyboard that comes back dark gets its effect again. Probing notes and the probe tool are in [`tools/keychron_probe.py`](tools/keychron_probe.py).
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| "Waiting for OpenRGB…" | Start OpenRGB with `--server`, or set `openrgb_appimage` in the config to where your OpenRGB is. |
-| Fans on ARGB headers stay dark, or only part of a fan changes | The header's LED count is too low. OpenRGB defaults to 0. Set it larger than the real number (unused LEDs are ignored), e.g. in OpenRGB's GUI (*Resize zone*), then restart LED Sync. |
+| "OpenRGB is not installed" | Click **Set Up…** in the banner, install your distribution's `openrgb` package, or set `openrgb_command` in the config. |
+| "Waiting for OpenRGB…" | OpenRGB is starting (device detection takes a few seconds), or it exits right away: run its command with `--server` in a terminal to see why. |
+| Fans on ARGB headers stay dark, or only part of a fan changes | The header's LED count is too low (OpenRGB defaults to 0). Open the motherboard's page in LED Sync and raise **LED count** for that header above the real number; unused LEDs are ignored. |
 | RGB RAM missing on an AMD board | Add `acpi_enforce_resources=lax` to the kernel command line (SMBus resource conflict with ACPI) and reboot. |
 | A device is listed twice | Two OpenRGB drivers expose the same hardware. LED Sync only checks the first one; leave the second unchecked. |
 | GPU or keyboard misbehaves after installing on a new machine | Run `led-sync --setup-openrgb`, then restart the OpenRGB server. |
