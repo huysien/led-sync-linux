@@ -300,8 +300,12 @@ class KeychronDevice(Device):
             raise OSError('Keychron K6 not connected')
         period = round(keychron.MAX_LEVEL * (1 - _frac(speed)))       # 15 = slowest
         bright = round(keychron.MAX_LEVEL * brightness / 100)
+        # Effects without a user color draw in rainbow colors only with the 'random' flag
+        # set; without it the K6 runs them in a single color (a red wave looks like flashing).
+        rainbow = effect_id not in self.COLORED and effect_id not in ('static', 'off')
         # Reads the stored effect first: identical -> just restart it (no flash write).
-        wrote = keychron.KeychronK6(path).ensure_effect(effect_id, hex_to_rgb(color), bright, period)
+        wrote = keychron.KeychronK6(path).ensure_effect(effect_id, hex_to_rgb(color), bright,
+                                                        period, rainbow)
         log.info('%s: %s %s', self.name, 'wrote' if wrote else 'already set, restarted',
                  effect_id)
 

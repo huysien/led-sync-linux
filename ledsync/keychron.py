@@ -123,7 +123,7 @@ class KeychronK6:
             if p[14:16] == bytes((CHECK_L, CHECK_H)):
                 name = next((k for k, v in EFFECTS.items() if v == p[0]), None)
                 return {'effect': name, 'rgb': tuple(p[1:4]), 'brightness': p[9],
-                        'period': p[10]}
+                        'period': p[10], 'rainbow': bool(p[8])}
         return None
 
     def start_effect(self):
@@ -137,11 +137,11 @@ class KeychronK6:
             os.close(fd)
 
     def ensure_effect(self, effect: str, rgb=(255, 0, 0), brightness: int = MAX_LEVEL,
-                      period: int = 8) -> bool:
+                      period: int = 8, rainbow: bool = False) -> bool:
         """Write the effect only if the stored one differs (every write goes to flash);
         otherwise just restart it. Returns True if it had to write."""
         want = {'effect': effect, 'rgb': tuple(rgb), 'brightness': max(0, min(MAX_LEVEL, brightness)),
-                'period': max(0, min(MAX_LEVEL, period))}
+                'period': max(0, min(MAX_LEVEL, period)), 'rainbow': bool(rainbow)}
         try:
             have = self.read_active()
         except OSError:
@@ -149,7 +149,7 @@ class KeychronK6:
         if have == want:
             self.start_effect()
             return False
-        self.set_effect(effect, rgb, brightness, period)
+        self.set_effect(effect, rgb, brightness, period, random_color=rainbow)
         return True
 
     def set_effect(self, effect: str, rgb=(255, 0, 0), brightness: int = MAX_LEVEL,
