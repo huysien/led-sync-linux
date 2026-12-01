@@ -82,7 +82,10 @@ def find_openrgb(configured: str = '') -> tuple[list[str], dict, str] | None:
 
 
 def start_server(cmd: list[str], env: dict) -> subprocess.Popen:
-    return subprocess.Popen(cmd + SERVER_ARGS, env={**os.environ, **env},
+    env = {**os.environ, **env}
+    if not env.get('DISPLAY') and not env.get('WAYLAND_DISPLAY'):
+        env.setdefault('QT_QPA_PLATFORM', 'offscreen')   # e.g. `led-sync off` over SSH
+    return subprocess.Popen(cmd + SERVER_ARGS, env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True)
 

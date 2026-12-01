@@ -44,11 +44,12 @@ DEFAULT_ZONE_LEDS = 120
 STREAM_SYNC = 'sync'
 STREAM_OWN = 'own'
 HARDWARE = 'hardware'
+STREAM_BLACK = 'black'   # lights off on a device with no 'Off' mode: hold a black frame
 
 
 @dataclass(frozen=True)
 class Plan:
-    kind: str                      # STREAM_SYNC | STREAM_OWN | HARDWARE
+    kind: str                      # STREAM_SYNC | STREAM_OWN | STREAM_BLACK | HARDWARE
     hw: tuple | None = None        # (effect_id, color, speed, brightness) for HARDWARE
     via_sync: bool = False         # HARDWARE chosen to follow a 'native' Sync effect
 
@@ -217,8 +218,7 @@ class Engine:
                 if dev.kind not in self.STANDBY_KINDS:
                     continue
                 try:
-                    off = next((e.id for e in dev.hardware_effects() if e.label.lower() == 'off'),
-                               None)
+                    off = self._off_effect(dev)
                     if off is not None:
                         dev.apply_hardware_effect(off, '#000000', 1, 0)
                     elif dev.streamable:
@@ -261,6 +261,17 @@ class Engine:
                     self._apply_hw(self._dev(key), hw)
         self.client.close()
 
+    def stop_own_server(self):
+        """Stop the OpenRGB server this engine launched, if any (one-shot CLI runs).
+        Devices keep showing what they were last set to."""
+        if self._server is not None and self._server.poll() is None:
+            self._server.terminate()
+            try:
+                self._server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._server.kill()
+        self._server = None
+
     # --- OpenRGB installation state (used by the setup assistant)
     def locate_openrgb(self):
         self.openrgb = openrgb_runtime.find_openrgb(self.cfg.openrgb_command)
@@ -299,6 +310,33 @@ class Engine:
         self.cfg.sync_enabled = enabled
         self.cfg.save()
 
+    def set_lights(self, enabled: bool):
+        """Lights on/off for every device (e.g. `led-sync off` over SSH). Off is a plan
+        like any other, so it also covers devices that show up or reset later (hotplug,
+        resume) and is kept across restarts."""
+        self.cfg.lights_enabled = enabled
+        self.cfg.save()
+        self._epoch = time.monotonic()
+
+    @staticmethod
+    def _off_effect(dev: Device) -> str | None:
+        return next((e.id for e in dev.hardware_effects() if e.label.lower() == 'off'), None)
+
+    def settled(self) -> bool:
+        """Every device runs its planned effect (built-ins written, streams started)."""
+        with self.lock:
+            for dev in self.devices:
+                plan = self.plans.get(dev.key)
+                if plan is None:
+                    continue
+                if plan.streaming:
+                    w = self.workers.get(dev.key)
+                    if w is None or w.stats.state == 'idle':   # nothing written yet
+                        return False
+                elif self.hw_applied.get(dev.key) != plan.hw or dev.key in self.hw_inflight:
+                    return False
+            return True
+
     def set_max_fps(self, kind: str, fps: int):
         with self.lock:
             self.cfg.max_fps[kind] = fps
@@ -319,6 +357,8 @@ class Engine:
         plan = self.plans.get(dev.key)
         if plan is None:
             return ''
+        if not self.cfg.lights_enabled:
+            return _('Lights off')
         if plan.kind == HARDWARE:
             label = next((e.label for e in dev.hardware_effects() if e.id == plan.hw[0]),
                          plan.hw[0])
@@ -382,6 +422,9 @@ class Engine:
 
     def _fallback_hw(self, dev: Device) -> tuple | None:
         """Built-in effect to leave a streamed device on when LED Sync quits."""
+        if not self.cfg.lights_enabled:
+            off = self._off_effect(dev)
+            return (off, '#000000', 1, 0) if off else None   # else the black frame stays
         s = self.cfg.device(dev.key)
         plan = self.plans.get(dev.key)
         if plan and plan.kind == STREAM_SYNC:
@@ -392,6 +435,11 @@ class Engine:
 
     def _plan(self, dev: Device) -> Plan | None:
         cfg = self.cfg
+        if not cfg.lights_enabled:
+            off = self._off_effect(dev)
+            if off is not None:
+                return Plan(HARDWARE, (off, '#000000', 1, 0))
+            return Plan(STREAM_BLACK) if dev.streamable else None
         s = cfg.device(dev.key)
         if dev.streamable:
             if cfg.sync_enabled and self.follows_sync(dev):
@@ -758,6 +806,9 @@ class Engine:
             sync_devs, own = [], []
             for k, w in self.workers.items():
                 kind = self.plans.get(k, Plan(HARDWARE)).kind
+                if kind == STREAM_BLACK:
+                    w.submit([(0, 0, 0)] * max(1, w.dev.led_count))
+                    continue
                 (sync_devs if kind == STREAM_SYNC else own).append(w.dev)
             self._render_group(self.cfg.sync, t, sync_devs)
             for d in own:

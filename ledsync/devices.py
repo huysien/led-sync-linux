@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from dataclasses import dataclass
 
 from . import gpu_i2c, keychron, logitech
@@ -168,9 +169,25 @@ class OpenRGBDevice(Device):
     def apply_hardware_effect(self, effect_id, color, speed, brightness):
         if self.hw_twin is not None:
             self.hw_twin.apply_hardware_effect(effect_id, color, speed, brightness)
+            # The twin (HID++) stores the effect in the mouse, which shows it again in
+            # onboard mode. 'Off' also has to go through this driver: tested on a G102, Off
+            # via HID++ alone leaves it lit, and via the legacy driver alone too when the
+            # stored effect is a lit one. Both together, then onboard mode, turn it off.
+            if effect_id.lower() == 'off' and self._own_mode(effect_id) is not None:
+                time.sleep(0.5)   # OpenRGB handles the twin's write asynchronously
+                self._apply_own(effect_id, color, speed, brightness)
+            time.sleep(0.5)       # switching to onboard mode before that write lands
+            #                       leaves the mouse in host mode (DPI button dead)
             if logitech.ensure_onboard_mode(self.hw_twin.location):
                 log.info('%s: back to onboard mode after a built-in effect', self.name)
             return
+        self._apply_own(effect_id, color, speed, brightness)
+
+    def _own_mode(self, name: str) -> int | None:
+        return next((i for i, m in enumerate(self.ctrl.modes)
+                     if m.name == name and i != self.direct_idx), None)
+
+    def _apply_own(self, effect_id, color, speed, brightness):
         idx = next((i for i, m in enumerate(self.ctrl.modes) if m.name == effect_id), None)
         if idx is None:
             raise ValueError(f'{self.name}: no mode {effect_id!r}')

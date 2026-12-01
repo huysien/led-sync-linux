@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Huy Pham
-"""Entry point: `python3 -m ledsync [--hidden | --headless | --list]`."""
+"""Entry point: `python3 -m ledsync [on | off | status] [--hidden | --headless | --list]`."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +12,8 @@ import threading
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='led-sync', description='LED Sync')
+    ap.add_argument('command', nargs='?', choices=('on', 'off', 'status'),
+                    help='turn every LED on or off (also works over SSH), or show the state')
     ap.add_argument('--hidden', action='store_true', help='start in the tray without a window')
     ap.add_argument('--headless', action='store_true', help='run the engine without any GUI')
     ap.add_argument('--list', action='store_true', help='list detected devices and exit')
@@ -19,7 +21,9 @@ def main(argv=None):
                     help="disable OpenRGB's own detectors for hardware LED Sync drives natively")
     ap.add_argument('-v', '--verbose', action='store_true')
     args = ap.parse_args(argv)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+    quiet = args.command is not None   # CLI output is the result, not the engine's log
+    logging.basicConfig(level=logging.DEBUG if args.verbose else
+                        logging.WARNING if quiet else logging.INFO,
                         format='%(asctime)s %(levelname)s %(name)s: %(message)s')
 
     from .config import Config
@@ -27,6 +31,10 @@ def main(argv=None):
 
     if args.setup_openrgb:
         return setup_openrgb()
+
+    if args.command:
+        from .cli import lights_command
+        return lights_command(args.command)
 
     if args.list:
         from .devices import FusionGPUDevice, KeychronDevice, OpenRGBDevice, sort_key

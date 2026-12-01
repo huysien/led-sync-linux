@@ -285,6 +285,13 @@ class SyncPage(Adw.PreferencesPage):
 
         g = Adw.PreferencesGroup()
         self.add(g)
+        self.lights_row = Adw.SwitchRow(
+            title=_('Lights'), subtitle=_('Off turns the LEDs of every device off. From a '
+                                          'terminal: led-sync off / led-sync on'))
+        self.lights_row.set_active(cfg.lights_enabled)
+        self.lights_row.connect('notify::active',
+                                lambda row, _pspec: win.app.set_lights(row.get_active()))
+        g.add(self.lights_row)
         self.sync_row = Adw.SwitchRow(
             title=_('Sync'), subtitle=_('Checked devices share one effect, with colors streamed '
                                         'directly. When off, every device runs its own effect'))
@@ -634,6 +641,7 @@ class MainWindow(Adw.ApplicationWindow):
         n = sum(1 for d in eng.devices if (p := eng.plans.get(d.key))
                 and (p.kind == STREAM_SYNC or p.via_sync))
         self.side_rows['sync'].set_subtitle(
+            _('Lights off') if not self.cfg.lights_enabled else
             _('On · {n} devices').format(n=n) if self.cfg.sync_enabled else _('Off'))
         for d in eng.devices:
             row = self.side_rows.get(d.key)
@@ -707,6 +715,11 @@ class LedSyncApp(Adw.Application):
                                              GLib.Variant('s', self.cfg.language))
         lang.connect('change-state', lambda a, v: self.set_language(v.get_string()))
         self.add_action(lang)
+        # Stateful so `led-sync on|off|status` can drive it over D-Bus (org.gtk.Actions).
+        lights = Gio.SimpleAction.new_stateful('lights', None,
+                                               GLib.Variant('b', self.cfg.lights_enabled))
+        lights.connect('change-state', lambda a, v: self.set_lights(v.get_boolean()))
+        self.add_action(lights)
         self.update_action = Gio.SimpleAction.new('check-updates', None)
         self.update_action.connect('activate', self._on_check_updates)
         self.add_action(self.update_action)
@@ -714,6 +727,8 @@ class LedSyncApp(Adw.Application):
         self.engine.start()
         self.tray = TrayIcon(APP_ID, 'LED Sync', 'preferences-color-symbolic', self.show_window, [
             (lambda: _('Open LED Sync'), self.show_window),
+            (lambda: _('Turn lights off') if self.cfg.lights_enabled else _('Turn lights on'),
+             lambda: self.set_lights(not self.cfg.lights_enabled)),
             (lambda: _('Turn Sync off') if self.cfg.sync_enabled else _('Turn Sync on'),
              self.toggle_sync),
             (lambda: _('Restart effects'), self.engine.restart_phase),
@@ -757,6 +772,16 @@ class LedSyncApp(Adw.Application):
                 self.window.listbox.select_row(row)
             old.set_hide_on_close(False)
             old.destroy()
+
+    def set_lights(self, enabled: bool):
+        if enabled != self.cfg.lights_enabled:
+            log.info('lights %s', 'on' if enabled else 'off')
+            self.engine.set_lights(enabled)
+        self.lookup_action('lights').set_state(GLib.Variant('b', enabled))
+        if self.window:
+            self.window.sync_page.lights_row.set_active(enabled)
+            self.window.refresh_status()
+        self.tray_refresh()
 
     def toggle_sync(self):
         enabled = not self.cfg.sync_enabled

@@ -66,6 +66,7 @@ class DeviceSetting:
 class Config:
     language: str = 'auto'       # 'auto' (system), 'en', 'vi', … see i18n.LANGUAGES
     sync_enabled: bool = True
+    lights_enabled: bool = True  # False: every device off (`led-sync off`)
     sync: EffectParams = field(default_factory=EffectParams)
     fps: int = 30
     devices: dict[str, DeviceSetting] = field(default_factory=dict)

@@ -210,4 +210,24 @@ TRANSLATIONS = {
         'Cổng ARGB không báo được số LED đang cắm, nên LED Sync tự đặt {n} cho cổng đang để trống. '
         'Tăng lên nếu một dãy quạt dài chỉ sáng một phần; LED dư sẽ được bỏ qua. Đặt 0 cho cổng '
         'không cắm gì.',
+
+    # Lights on/off (CLI, tray, Sync page)
+    'Lights': 'Đèn',
+    'Lights on': 'Đã bật đèn',
+    'Lights off': 'Đã tắt đèn',
+    'Lights: on': 'Đèn: đang bật',
+    'Lights: off': 'Đèn: đang tắt',
+    'Turn lights off': 'Tắt đèn',
+    'Turn lights on': 'Bật đèn',
+    'Off turns the LEDs of every device off. From a terminal: led-sync off / led-sync on':
+        'Tắt để tắt LED của mọi thiết bị. Từ terminal: led-sync off / led-sync on',
+    '(LED Sync is not running)': '(LED Sync đang không chạy)',
+    'LED Sync is not running: setting the devices directly…':
+        'LED Sync đang không chạy: đặt trực tiếp cho các thiết bị…',
+    'Devices run their built-in effects; start LED Sync to stream again.':
+        'Các thiết bị chạy hiệu ứng có sẵn; mở LED Sync để đồng bộ lại.',
+    'The running LED Sync does not support this command; restart it or update it ({error}).':
+        'LED Sync đang chạy không hỗ trợ lệnh này; hãy khởi động lại hoặc cập nhật ({error}).',
+    'Timed out waiting for some devices ({status}).':
+        'Hết thời gian chờ một số thiết bị ({status}).',
 }

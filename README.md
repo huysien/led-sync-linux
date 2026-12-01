@@ -17,6 +17,7 @@ LED Sync **computes the colors itself and streams them** to every device. All de
 - **Built-in-only devices** (devices that can't take streamed colors safely) get their own section, with an optional **Mimic Sync** that switches them to the closest built-in effect.
 - **Native drivers** for hardware OpenRGB 1.1 cannot drive: Gigabyte Radeon RX 9070 XT GAMING OC (raw I2C) and Keychron K6 (Sonix HID).
 - **Low overhead**: one writer thread per device that keeps only the newest frame, per-device rate caps and change detection. See [Performance](#performance).
+- **Lights on/off from anywhere**: `led-sync off` / `led-sync on` (e.g. over SSH, so the LEDs don't burn all day in an empty room), the **Lights** switch on the Sync page, or the top-bar menu. Off stays off across reboots, resume and hotplug until you turn it back on.
 - **Window** (GTK4 / libadwaita) with live previews, and a **top-bar icon** (StatusNotifierItem) to toggle Sync, restart effects or quit.
 - **English and Vietnamese** user interface, following the system language or chosen in **☰ → Language**. The change applies immediately, tray menu included.
 - **Check for Updates** from the app menu: downloads the new `.deb` from GitHub Releases, verifies it, and installs it.
@@ -101,9 +102,14 @@ The **↻** button in the header (also in the tray menu) restarts every effect f
 |---|---|
 | `led-sync` | Open the window |
 | `led-sync --hidden` | Run in the top bar only (used at login) |
+| `led-sync off` | Turn every LED off (devices without an *Off* mode get a black frame) |
+| `led-sync on` | Turn the LEDs back on |
+| `led-sync status` | Show whether the lights are on or off |
 | `led-sync --headless` | Run without any GUI, logging device status every 5 s |
 | `led-sync --list` | List devices, whether they can stream, and their built-in effects |
 | `led-sync --setup-openrgb` | Disable OpenRGB's own drivers for hardware LED Sync drives natively (also done automatically at startup) |
+
+`on`, `off` and `status` work over SSH as well. If LED Sync is running in your desktop session, they talk to it over D-Bus (they find the session bus at `/run/user/$UID/bus` when `DBUS_SESSION_BUS_ADDRESS` isn't set). Otherwise they set the devices themselves, starting a windowless OpenRGB server if needed, and exit after a few seconds. Without the app running there is no streaming, so `on` leaves each device on its built-in effect closest to Sync. The setting is saved either way, so LED Sync started later keeps the lights off.
 
 ### Configuration file
 
