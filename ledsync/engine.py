@@ -202,9 +202,10 @@ class Engine:
         self.thread = threading.Thread(target=self._loop, name='led-engine', daemon=True)
         self.thread.start()
 
-    # Devices that keep standby power when the PC is off or asleep (ARGB/RGB headers on
-    # the motherboard and what hangs off them). RAM, GPU and USB peripherals lose power.
-    STANDBY_KINDS = ('motherboard', 'ledstrip', 'cooler', 'case')
+    # Devices that can stay powered while the PC is off or asleep: motherboard RGB/ARGB
+    # headers (5 V standby) and what hangs off them, and RAM, which keeps power in suspend
+    # (S3) to hold its contents (it loses it at shutdown). The GPU loses power in both.
+    STANDBY_KINDS = ('motherboard', 'ledstrip', 'cooler', 'case', 'dram')
 
     def lights_off(self):
         """Before shutdown/sleep/logout: stop streaming and blank the devices that would
